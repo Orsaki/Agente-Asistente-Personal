@@ -14,7 +14,7 @@ services:
       - key: GOOGLE_TIMEZONE
         value: America/Lima
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.5-flash-lite
       - key: GOOGLE_SHEET_ID
         sync: false
       - key: GOOGLE_CALENDAR_ID

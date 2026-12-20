@@ -15,7 +15,7 @@ import requests
 
 from tools import ToolSpec
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 
@@ -60,10 +60,13 @@ def _tool_spec_to_gemini_declaration(spec: ToolSpec) -> dict[str, Any]:
 
 def _convert_messages_to_gemini(
     messages: list[dict[str, Any]],
+    call_signatures: dict[int, str] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Convierte el historial del agente al formato ``contents`` de Gemini."""
     system_parts: list[str] = []
     contents: list[dict[str, Any]] = []
+    sig_map = call_signatures or {}
+    call_index = 0
 
     for msg in messages:
         role = msg.get("role", "")
@@ -83,14 +86,13 @@ def _convert_messages_to_gemini(
                 parts = rest.split(" ", 1)
                 tool_name = parts[0]
                 tool_args = json.loads(parts[1]) if len(parts) > 1 else {}
-                contents.append(
-                    {
-                        "role": "model",
-                        "parts": [
-                            {"functionCall": {"name": tool_name, "args": tool_args}}
-                        ],
-                    }
-                )
+                fc_part: dict[str, Any] = {
+                    "functionCall": {"name": tool_name, "args": tool_args}
+                }
+                if call_index in sig_map:
+                    fc_part["thoughtSignature"] = sig_map[call_index]
+                call_index += 1
+                contents.append({"role": "model", "parts": [fc_part]})
             else:
                 contents.append({"role": "model", "parts": [{"text": content}]})
             continue
@@ -151,11 +153,14 @@ class GeminiLLMClient:
         self.model = model or os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
         self.timeout_seconds = timeout_seconds
         self._http_post = http_post or requests.post
+        self._call_signatures: dict[int, str] = {}
 
     def decide(
         self, messages: list[dict[str, Any]], tools: dict[str, ToolSpec]
     ) -> dict[str, Any]:
-        system_instruction, contents = _convert_messages_to_gemini(messages)
+        system_instruction, contents = _convert_messages_to_gemini(
+            messages, call_signatures=self._call_signatures
+        )
         declarations = [
             _tool_spec_to_gemini_declaration(spec) for spec in tools.values()
         ]
@@ -170,7 +175,7 @@ class GeminiLLMClient:
         url = f"{GEMINI_API_BASE}/{self.model}:generateContent"
         response = self._http_post(
             url,
-            params={"key": self.api_key},
+            headers={"x-goog-api-key": self.api_key},
             json=payload,
             timeout=self.timeout_seconds,
         )
@@ -185,9 +190,16 @@ class GeminiLLMClient:
             }
 
         parts = candidates[0].get("content", {}).get("parts", [])
+        prior_calls = sum(
+            1
+            for m in messages
+            if m.get("role") == "assistant" and str(m.get("content", "")).startswith("CALL ")
+        )
         for part in parts:
             if "functionCall" in part:
                 call = part["functionCall"]
+                if "thoughtSignature" in part:
+                    self._call_signatures[prior_calls] = str(part["thoughtSignature"])
                 return {
                     "type": "tool_call",
                     "name": call["name"],

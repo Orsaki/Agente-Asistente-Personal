@@ -144,7 +144,7 @@ class TestGeminiAndServer(unittest.TestCase):
     def test_gemini_client_executes_tool_call_and_final_answer(self) -> None:
         calls: list[dict] = []
 
-        def fake_post(url, params=None, json=None, timeout=None):
+        def fake_post(url, headers=None, json=None, timeout=None):
             calls.append(json)
             if len(calls) == 1:
                 return _FakeHttpResponse(
