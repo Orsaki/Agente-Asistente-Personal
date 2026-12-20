@@ -193,7 +193,51 @@
       cursor: pointer;
     }
 
-    /* Calendario */
+    /* Calendario mensual + semanal */
+    .month-grid-card {
+      background: var(--card);
+      border: 1px solid #ECEEF5;
+      border-radius: 22px;
+      padding: 12px 10px 14px;
+      box-shadow: 0 4px 18px rgba(17, 24, 39, 0.04);
+    }
+    .cal-weekdays {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      text-align: center;
+      font-size: 0.68rem;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .cal-month-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 3px;
+    }
+    .cal-cell {
+      border: none;
+      background: transparent;
+      border-radius: 12px;
+      min-height: 40px;
+      padding: 4px 2px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      cursor: pointer;
+      color: var(--text);
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+    .cal-cell.empty { cursor: default; }
+    .cal-cell.today { background: var(--accent-soft); color: var(--accent); }
+    .cal-cell.active { background: var(--accent); color: #fff; }
+    .cal-dots { display: flex; gap: 2px; min-height: 5px; align-items: center; justify-content: center; }
+    .cal-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+    .cal-cell.active .cal-dot { background: #fff; }
+
     .week-strip {
       display: grid;
       grid-template-columns: repeat(7, 1fr);
@@ -207,7 +251,7 @@
       border: none;
       background: transparent;
       border-radius: 14px;
-      padding: 8px 2px;
+      padding: 7px 2px;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -215,8 +259,8 @@
       cursor: pointer;
       color: var(--text);
     }
-    .day-btn .dl { font-size: 0.68rem; color: var(--muted); }
-    .day-btn .dn { font-size: 0.84rem; font-weight: 800; }
+    .day-btn .dl { font-size: 0.66rem; color: var(--muted); }
+    .day-btn .dn { font-size: 0.82rem; font-weight: 800; }
     .day-btn .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: 0; }
     .day-btn.has-ev .dot { opacity: 1; }
     .day-btn.active { background: var(--accent); color: #fff; }
@@ -652,8 +696,8 @@
       selectedMonth: new Date().toISOString().slice(0, 7),
       selectedWeek: null,
       selectedCat: null,
+      selectedCalMonth: todayIso().slice(0, 7),
       selectedCalDate: todayIso(),
-      calWeekOffset: 0,
       lastReply: null,
       lastReplyError: false,
       lastReplyNeedsChoice: false,
@@ -807,7 +851,8 @@
         if (tab === "home") {
           state.summary = await apiFetch(`/api/summary?cuenta=${state.account}`);
         } else if (tab === "calendar") {
-          const data = await apiFetch(`/api/agenda?fecha_desde=${todayIso()}&limite=25`);
+          const monthStart = `${state.selectedCalMonth}-01`;
+          const data = await apiFetch(`/api/agenda?fecha_desde=${monthStart}&limite=60`);
           state.agenda = data.eventos || [];
         } else if (tab === "insights") {
           state.insights = await apiFetch(`/api/insights?cuenta=${state.account}&mes=${state.selectedMonth}`);
@@ -929,46 +974,110 @@
       `;
     }
 
+    function startOfMondayWeek(iso) {
+      const [y, m, d] = iso.split("-").map(Number);
+      const dt = new Date(y, m - 1, d);
+      const dayOfWeek = dt.getDay(); // 0=Dom, 1=Lun..6=Sáb
+      const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+      return addDaysIso(iso, diffToMonday);
+    }
+
     function renderCalendar() {
-      const startIso = addDaysIso(todayIso(), state.calWeekOffset * 7);
-      const stripDays = [];
-      for (let i = 0; i < 7; i++) {
-        const iso = addDaysIso(startIso, i);
-        const [y, m, d] = iso.split("-").map(Number);
-        const dt = new Date(y, m - 1, d);
-        const hasEv = state.agenda.some((ev) => ev.fecha === iso);
-        stripDays.push({ iso, lbl: WEEKDAYS_SHORT[dt.getDay()], num: d, hasEv });
+      const [calY, calM] = state.selectedCalMonth.split("-").map(Number);
+      const firstDayDt = new Date(calY, calM - 1, 1);
+      const daysInMonth = new Date(calY, calM, 0).getDate();
+      // Lunes=0 .. Domingo=6
+      const leadingBlanks = (firstDayDt.getDay() + 6) % 7;
+      const today = todayIso();
+
+      const eventsByDate = {};
+      for (const ev of state.agenda) {
+        if (!eventsByDate[ev.fecha]) eventsByDate[ev.fecha] = [];
+        eventsByDate[ev.fecha].push(ev);
       }
 
+      const monthCells = [];
+      for (let i = 0; i < leadingBlanks; i++) {
+        monthCells.push(`<div class="cal-cell empty"></div>`);
+      }
+      for (let d = 1; d <= daysInMonth; d++) {
+        const iso = `${calY}-${String(calM).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        const dayEvs = eventsByDate[iso] || [];
+        const dots = dayEvs.slice(0, 3).map(() => `<span class="cal-dot"></span>`).join("");
+        const cls = [
+          "cal-cell",
+          iso === today ? "today" : "",
+          iso === state.selectedCalDate ? "active" : "",
+        ].filter(Boolean).join(" ");
+        monthCells.push(`
+          <button class="${cls}" onclick="selectCalDay('${iso}')">
+            <span>${d}</span>
+            <span class="cal-dots">${dots}</span>
+          </button>
+        `);
+      }
+
+      // Vista semanal correspondiente a la fecha seleccionada (Lun..Dom)
+      const weekMonday = startOfMondayWeek(state.selectedCalDate);
+      const weekDays = [];
+      for (let i = 0; i < 7; i++) {
+        const iso = addDaysIso(weekMonday, i);
+        const [wy, wm, wd] = iso.split("-").map(Number);
+        const dt = new Date(wy, wm - 1, wd);
+        const evs = eventsByDate[iso] || [];
+        weekDays.push({ iso, lbl: WEEKDAYS_SHORT[dt.getDay()], num: wd, month: wm, evs });
+      }
+      const weekEndIso = weekDays[6].iso;
+      const weekRangeLabel = `${weekDays[0].num} ${MONTH_NAMES[weekDays[0].month - 1].slice(0, 3)} – ${weekDays[6].num} ${MONTH_NAMES[weekDays[6].month - 1].slice(0, 3)}`;
+      const weekEvents = state.agenda.filter((ev) => ev.fecha >= weekMonday && ev.fecha <= weekEndIso);
+
       const [selY, selM, selD] = state.selectedCalDate.split("-").map(Number);
-      const headerMonth = `${MONTH_NAMES[(selM || 1) - 1]} ${selY}`;
-      const dayEvents = state.agenda.filter((ev) => ev.fecha === state.selectedCalDate);
+      const dayEvents = eventsByDate[state.selectedCalDate] || [];
 
       return `
         <div class="row-between">
           <div>
-            <h2 class="section-title">📅 ${headerMonth}</h2>
-            <div class="sub">Google Calendar sincronizado</div>
+            <h2 class="section-title">📅 ${formatMonthLabel(state.selectedCalMonth)}</h2>
+            <div class="sub">Vista mensual y semanal</div>
           </div>
           <div class="row-center">
-            <button class="month-nav" onclick="shiftCalWeek(-1)">‹</button>
-            <button class="month-nav" onclick="shiftCalWeek(1)">›</button>
+            <button class="month-nav" onclick="changeCalMonth(-1)">‹</button>
+            <button class="month-nav" onclick="changeCalMonth(1)">›</button>
             <button class="pill-btn" onclick="openAddModal('plan')">+ Plan</button>
           </div>
         </div>
 
-        <div class="week-strip">
-          ${stripDays.map((d) => `
-            <button class="day-btn ${d.iso === state.selectedCalDate ? "active" : ""} ${d.hasEv ? "has-ev" : ""}" onclick="selectCalDay('${d.iso}')">
-              <span class="dl">${d.lbl}</span>
-              <span class="dn">${d.num}</span>
-              <span class="dot"></span>
-            </button>
-          `).join("")}
-        </div>
+        <!-- 1. VISTA MENSUAL COMPLETA -->
+        <section class="month-grid-card">
+          <div class="cal-weekdays">
+            <span>Lun</span><span>Mar</span><span>Mié</span><span>Jue</span><span>Vie</span><span>Sáb</span><span>Dom</span>
+          </div>
+          <div class="cal-month-grid">
+            ${monthCells.join("")}
+          </div>
+        </section>
 
+        <!-- 2. VISTA SEMANAL DEBAJO -->
         <div style="display:flex; flex-direction:column; gap:10px;">
-          <div style="font-size:0.78rem; font-weight:700; color:var(--muted);">Agenda del ${selD} de ${MONTH_NAMES[(selM || 1) - 1]}</div>
+          <div class="row-between">
+            <span style="font-size:0.82rem; font-weight:800;">Semana (${weekRangeLabel})</span>
+            <span class="micro">${weekEvents.length} plan(es)</span>
+          </div>
+
+          <div class="week-strip">
+            ${weekDays.map((d) => `
+              <button class="day-btn ${d.iso === state.selectedCalDate ? "active" : ""} ${d.evs.length ? "has-ev" : ""}" onclick="selectCalDay('${d.iso}')">
+                <span class="dl">${d.lbl}</span>
+                <span class="dn">${d.num}</span>
+                <span class="dot"></span>
+              </button>
+            `).join("")}
+          </div>
+
+          <!-- Detalle horario del día seleccionado -->
+          <div style="font-size:0.78rem; font-weight:700; color:var(--muted);">
+            Día seleccionado: ${selD} de ${MONTH_NAMES[(selM || 1) - 1]}
+          </div>
           ${dayEvents.length ? dayEvents.map((ev, idx) => `
             <div class="ev-row">
               <div class="ev-time">${ev.hora || "Día"}</div>
@@ -981,23 +1090,24 @@
               </div>
             </div>
           `).join("") : `
-            <div class="card" style="text-align:center; color:var(--muted); font-size:0.84rem;">
-              No tienes planes agendados este día.
+            <div class="card" style="text-align:center; color:var(--muted); font-size:0.82rem; padding:12px;">
+              Sin planes el ${selD} de ${MONTH_NAMES[(selM || 1) - 1]}.
             </div>
           `}
-        </div>
 
-        <div class="card" style="display:flex; flex-direction:column; gap:4px;">
-          <div style="font-size:0.82rem; font-weight:800; margin-bottom:6px;">Todos los próximos eventos</div>
-          ${state.agenda.length ? state.agenda.map((ev) => `
-            <div class="tx-item">
-              <div onclick="selectCalDay('${ev.fecha}')" style="cursor:pointer; flex:1;">
-                <div class="tx-title">${escapeHtml(ev.titulo)}</div>
-                <div class="tx-meta">${ev.fecha}${ev.hora ? " · " + ev.hora : " · Todo el día"} · ${escapeHtml(ev.categoria || "General")}</div>
+          <!-- Todos los planes de esta semana -->
+          <div class="card" style="display:flex; flex-direction:column; gap:4px;">
+            <div style="font-size:0.82rem; font-weight:800; margin-bottom:4px;">Planes de esta semana</div>
+            ${weekEvents.length ? weekEvents.map((ev) => `
+              <div class="tx-item">
+                <div onclick="selectCalDay('${ev.fecha}')" style="cursor:pointer; flex:1;">
+                  <div class="tx-title">${escapeHtml(ev.titulo)}</div>
+                  <div class="tx-meta">${ev.fecha}${ev.hora ? " · " + ev.hora : " · Todo el día"} · ${escapeHtml(ev.categoria || "General")}</div>
+                </div>
+                <button class="del-btn" onclick="deleteEvent('${escapeHtml(ev.id)}')" title="Eliminar">🗑️</button>
               </div>
-              <button class="del-btn" onclick="deleteEvent('${escapeHtml(ev.id)}')" title="Eliminar">🗑️</button>
-            </div>
-          `).join("") : `<div class="sub">No hay próximos eventos en tu calendario.</div>`}
+            `).join("") : `<div class="sub">No hay planes programados en esta semana.</div>`}
+          </div>
         </div>
       `;
     }
@@ -1206,13 +1316,18 @@
     /* Acciones de Calendario */
     function selectCalDay(iso) {
       state.selectedCalDate = iso;
+      if (iso.slice(0, 7) !== state.selectedCalMonth) {
+        state.selectedCalMonth = iso.slice(0, 7);
+        loadTabData("calendar");
+        return;
+      }
       renderScreen();
     }
 
-    function shiftCalWeek(delta) {
-      state.calWeekOffset += delta;
-      state.selectedCalDate = addDaysIso(todayIso(), state.calWeekOffset * 7);
-      renderScreen();
+    async function changeCalMonth(delta) {
+      state.selectedCalMonth = shiftMonthKey(state.selectedCalMonth, delta);
+      state.selectedCalDate = `${state.selectedCalMonth}-01`;
+      await loadTabData("calendar");
     }
 
     async function deleteEvent(eventId) {
