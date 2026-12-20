@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Asistente" />
+  <link rel="manifest" href="/static/manifest.webmanifest" />
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/static/icon.svg" />
+  <title>Mi Asistente</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --border: #263248;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #14b8a6;
+      --accent-dark: #0f766e;
+      --warn: #fbbf24;
+      --danger: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    .app {
+      width: 100%;
+      max-width: 560px;
+      margin: 0 auto;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+      gap: 10px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 2px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand img { width: 32px; height: 32px; border-radius: 8px; }
+    .brand h1 { font-size: 1.05rem; margin: 0; }
+    .badges { display: flex; gap: 6px; align-items: center; }
+    .pill {
+      font-size: 0.72rem;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .icon-btn {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 5px 10px;
+      font-size: 0.76rem;
+      cursor: pointer;
+    }
+    .summary-card {
+      background: linear-gradient(135deg, #134e4a, #0f172a);
+      border: 1px solid #1f5c57;
+      border-radius: 16px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .summary-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .summary-label {
+      font-size: 0.74rem;
+      color: #99f6e4;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .budget-btn {
+      background: rgba(15, 23, 42, 0.55);
+      color: #99f6e4;
+      border: 1px solid rgba(94, 234, 212, 0.35);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 0.74rem;
+      cursor: pointer;
+    }
+    .summary-total { font-size: 1.45rem; font-weight: 700; }
+    .summary-sub { font-size: 0.82rem; color: #cbd5e1; }
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      background: rgba(15, 23, 42, 0.65);
+      border-radius: 999px;
+      overflow: hidden;
+      display: none;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      border-radius: 999px;
+      transition: width 0.25s ease, background 0.25s ease;
+    }
+    .summary-cats { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cat-chip {
+      font-size: 0.74rem;
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid rgba(94, 234, 212, 0.25);
+      padding: 3px 9px;
+      border-radius: 999px;
+      color: #e2e8f0;
+    }
+    .chat-box {
+      flex: 1;
+      min-height: 210px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg {
+      max-width: 88%;
+      padding: 10px 13px;
+      border-radius: 14px;
+      font-size: 0.92rem;
+      line-height: 1.42;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: var(--accent-dark);
+      color: #f0fdfa;
+      border-bottom-right-radius: 4px;
+    }
+    .msg.agent {
+      align-self: flex-start;
+      background: var(--surface-2);
+      color: var(--text);
+      border-bottom-left-radius: 4px;
+    }
+    .msg.error { color: var(--danger); }
+    .quick-actions {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+    .quick-btn {
+      white-space: nowrap;
+      background: var(--surface);
+      color: #cbd5e1;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 0.79rem;
+      cursor: pointer;
+    }
+    form.composer { display: flex; gap: 8px; }
+    form.composer input {
+      flex: 1;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      font-size: 0.98rem;
+      outline: none;
+    }
+    form.composer input:focus { border-color: var(--accent); }
+    form.composer button {
+      background: var(--accent);
+      color: #042f2e;
+      font-weight: 700;
+      border: none;
+      border-radius: 14px;
+      padding: 0 18px;
+      font-size: 0.95rem;
+      cursor: pointer;
+    }
+    form.composer button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .panels {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+    details.panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 12px;
+      font-size: 0.85rem;
+    }
+    details.panel summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+    .item-list { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .list-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
+    }
+    .row-meta { color: var(--muted); font-size: 0.75rem; }
+    .tag {
+      font-size: 0.72rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: #99f6e4;
+    }
+    .pin-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(11, 17, 32, 0.96);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 20;
+    }
+    .pin-overlay.open { display: flex; }
+    .pin-card {
+      width: 100%;
+      max-width: 340px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .pin-card h2 { margin: 0; font-size: 1.1rem; }
+    .pin-card p { margin: 0; color: var(--muted); font-size: 0.88rem; }
+    .pin-card input {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 1rem;
+    }
+    .pin-card button {
+      background: var(--accent);
+      color: #042f2e;
+      font-weight: 700;
+      border: none;
+      border-radius: 10px;
+      padding: 10px;
+      font-size: 0.95rem;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">
+        <img src="/static/icon.svg" alt="Mi Asistente" />
+        <h1>Mi Asistente</h1>
+      </div>
+      <div class="badges">
+        <span id="statusPill" class="pill">Conectando...</span>
+        <button id="pinBtn" class="icon-btn" type="button" style="display:none;">PIN</button>
+      </div>
+    </header>
+
+    <section class="summary-card">
+      <div class="summary-head">
+        <div id="summaryLabel" class="summary-label">Saldo y gastos</div>
+        <button id="budgetBtn" class="budget-btn" type="button">Definir presupuesto</button>
+      </div>
+      <div id="summaryTotal" class="summary-total">—</div>
+      <div id="summarySub" class="summary-sub"></div>
+      <div id="progressTrack" class="progress-track">
+        <div id="progressFill" class="progress-fill"></div>
+      </div>
+      <div id="summaryCats" class="summary-cats"></div>
+    </section>
+
+    <main id="chatBox" class="chat-box">
+      <div class="msg agent">Hola 👋 Soy tu asistente personal. Puedes decirme tu presupuesto ("mi presupuesto es 800 soles"), anotar gastos ("gasté 20 soles en almuerzo") o agendar exámenes ("agenda examen de Cálculo el viernes a las 10:00").</div>
+    </main>
+
+    <div class="quick-actions">
+      <button class="quick-btn" data-prompt="¿cuánto me queda?">¿Cuánto queda?</button>
+      <button class="quick-btn" data-prompt="¿qué tengo en mi agenda?">Ver agenda</button>
+      <button class="quick-btn" data-prompt="muestra mis últimos gastos">Últimos gastos</button>
+      <button class="quick-btn" data-prompt="borra el último gasto">Borrar último gasto</button>
+    </div>
+
+    <form id="composer" class="composer">
+      <input id="msgInput" type="text" placeholder="Gasto, presupuesto o examen..." autocomplete="off" />
+      <button id="sendBtn" type="submit">Enviar</button>
+    </form>
+
+    <div class="panels">
+      <details id="agendaPanel" class="panel">
+        <summary>📅 Próximos exámenes y eventos</summary>
+        <div id="agendaList" class="item-list">Sin eventos próximos.</div>
+      </details>
+
+      <details class="panel">
+        <summary>💸 Últimos gastos</summary>
+        <div id="recentList" class="item-list">Sin registros aún.</div>
+      </details>
+    </div>
+  </div>
+
+  <div id="pinOverlay" class="pin-overlay">
+    <form id="pinForm" class="pin-card">
+      <h2>Acceso privado</h2>
+      <p>Ingresa tu clave personal (APP_ACCESS_TOKEN) para desbloquear tu asistente.</p>
+      <input id="pinInput" type="password" placeholder="Tu clave secreta" required />
+      <button type="submit">Entrar</button>
+    </form>
+  </div>
+
+  <script>
+    const TOKEN_KEY = "gastos_access_token";
+    const SYMBOLS = { PEN: "S/", USD: "$", EUR: "€" };
+
+    const chatBox = document.getElementById("chatBox");
+    const composer = document.getElementById("composer");
+    const msgInput = document.getElementById("msgInput");
+    const sendBtn = document.getElementById("sendBtn");
+    const statusPill = document.getElementById("statusPill");
+    const summaryLabel = document.getElementById("summaryLabel");
+    const summaryTotal = document.getElementById("summaryTotal");
+    const summarySub = document.getElementById("summarySub");
+    const progressTrack = document.getElementById("progressTrack");
+    const progressFill = document.getElementById("progressFill");
+    const budgetBtn = document.getElementById("budgetBtn");
+    const summaryCats = document.getElementById("summaryCats");
+    const recentList = document.getElementById("recentList");
+    const agendaList = document.getElementById("agendaList");
+    const agendaPanel = document.getElementById("agendaPanel");
+    const pinOverlay = document.getElementById("pinOverlay");
+    const pinForm = document.getElementById("pinForm");
+    const pinInput = document.getElementById("pinInput");
+    const pinBtn = document.getElementById("pinBtn");
+
+    function getToken() { return localStorage.getItem(TOKEN_KEY) || ""; }
+    function setToken(v) { localStorage.setItem(TOKEN_KEY, v); }
+
+    function appendMessage(text, role, isError = false) {
+      const div = document.createElement("div");
+      div.className = `msg ${role}${isError ? " error" : ""}`;
+      div.textContent = text;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function formatMoney(amount, currency) {
+      const sym = SYMBOLS[currency] || currency;
+      return `${sym} ${Number(amount).toFixed(2)}`;
+    }
+
+    function renderSummary(summary) {
+      const b = summary.estado_presupuesto;
+      if (b) {
+        budgetBtn.textContent = "Cambiar tope";
+        summaryLabel.textContent = `Presupuesto ${b.mes}`;
+        if (b.restante >= 0) {
+          summaryTotal.textContent = `Quedan ${formatMoney(b.restante, b.moneda)}`;
+          summaryTotal.style.color = "#f8fafc";
+        } else {
+          summaryTotal.textContent = `Excedido ${formatMoney(Math.abs(b.restante), b.moneda)}`;
+          summaryTotal.style.color = "var(--danger)";
+        }
+        summarySub.textContent = `Gastado ${formatMoney(b.gastado, b.moneda)} de ${formatMoney(b.presupuesto, b.moneda)} (${b.porcentaje_usado}%)`;
+        progressTrack.style.display = "block";
+        const clamped = Math.min(100, Math.max(0, Number(b.porcentaje_usado)));
+        progressFill.style.width = `${clamped}%`;
+        progressFill.style.background =
+          b.porcentaje_usado >= 100
+            ? "var(--danger)"
+            : b.porcentaje_usado >= 80
+            ? "var(--warn)"
+            : "var(--accent)";
+      } else {
+        budgetBtn.textContent = "Definir presupuesto";
+        summaryLabel.textContent = "Total gastado";
+        const currencies = Object.entries(summary.totales_por_moneda || {});
+        summaryTotal.style.color = "#f8fafc";
+        summaryTotal.textContent = currencies.length
+          ? currencies.map(([c, v]) => formatMoney(v, c)).join(" · ")
+          : "S/ 0.00";
+        summarySub.textContent = "Define un monto para ver cuánto saldo te va quedando.";
+        progressTrack.style.display = "none";
+      }
+
+      summaryCats.innerHTML = "";
+      for (const [cat, val] of Object.entries(summary.totales_por_categoria || {})) {
+        const chip = document.createElement("span");
+        chip.className = "cat-chip";
+        chip.textContent = `${cat}: ${Number(val).toFixed(2)}`;
+        summaryCats.appendChild(chip);
+      }
+    }
+
+    function renderRecent(items) {
+      if (!items || !items.length) {
+        recentList.textContent = "Sin registros aún.";
+        return;
+      }
+      recentList.innerHTML = "";
+      for (const item of [...items].reverse()) {
+        const row = document.createElement("div");
+        row.className = "list-row";
+
+        const left = document.createElement("div");
+        const title = document.createElement("div");
+        title.textContent = item.descripcion;
+        const meta = document.createElement("div");
+        meta.className = "row-meta";
+        meta.textContent = `${item.fecha} · ${item.categoria}`;
+        left.append(title, meta);
+
+        const right = document.createElement("strong");
+        right.textContent = formatMoney(item.monto, item.moneda);
+        row.append(left, right);
+        recentList.appendChild(row);
+      }
+    }
+
+    function renderAgenda(items) {
+      if (!items || !items.length) {
+        agendaList.textContent = "Sin exámenes ni eventos próximos.";
+        return;
+      }
+      agendaPanel.open = true;
+      agendaList.innerHTML = "";
+      for (const ev of items) {
+        const row = document.createElement("div");
+        row.className = "list-row";
+
+        const left = document.createElement("div");
+        const title = document.createElement("div");
+        title.textContent = ev.titulo;
+        const meta = document.createElement("div");
+        meta.className = "row-meta";
+        meta.textContent = ev.hora ? `${ev.fecha} · ${ev.hora}` : `${ev.fecha} · Todo el día`;
+        left.append(title, meta);
+
+        const tag = document.createElement("span");
+        tag.className = "tag";
+        tag.textContent = ev.categoria || "General";
+        row.append(left, tag);
+        agendaList.appendChild(row);
+      }
+    }
+
+    async function apiFetch(url, options = {}) {
+      const headers = { ...(options.headers || {}) };
+      const token = getToken();
+      if (token) headers["X-Access-Token"] = token;
+      const res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        pinOverlay.classList.add("open");
+        throw new Error("PIN incorrecto o requerido.");
+      }
+      if (!res.ok) {
+        const detail = await res.text();
+        throw new Error(detail || "Error de servidor");
+      }
+      return res.json();
+    }
+
+    async function refreshData() {
+      const [summary, expenses, agenda] = await Promise.all([
+        apiFetch("/api/summary"),
+        apiFetch("/api/expenses?limite=6"),
+        apiFetch("/api/agenda?limite=6"),
+      ]);
+      renderSummary(summary);
+      renderRecent(expenses.gastos);
+      renderAgenda(agenda.eventos);
+    }
+
+    async function init() {
+      const status = await fetch("/api/status").then((r) => r.json());
+      statusPill.textContent = `${status.storage} · ${status.calendar} · ${status.llm}`;
+      if (status.pin_required) {
+        pinBtn.style.display = "inline-block";
+        if (!getToken()) {
+          pinOverlay.classList.add("open");
+          return;
+        }
+      }
+      try {
+        await refreshData();
+      } catch (err) {
+        console.warn(err);
+      }
+    }
+
+    async function sendPrompt(text) {
+      const clean = text.trim();
+      if (!clean) return;
+      appendMessage(clean, "user");
+      msgInput.value = "";
+      sendBtn.disabled = true;
+      try {
+        const data = await apiFetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: clean }),
+        });
+        appendMessage(data.reply, "agent");
+        renderSummary(data.summary);
+        renderRecent(data.recent);
+        renderAgenda(data.agenda);
+      } catch (err) {
+        appendMessage(err.message, "agent", true);
+      } finally {
+        sendBtn.disabled = false;
+        msgInput.focus();
+      }
+    }
+
+    composer.addEventListener("submit", (e) => {
+      e.preventDefault();
+      sendPrompt(msgInput.value);
+    });
+
+    document.querySelectorAll(".quick-btn").forEach((btn) => {
+      btn.addEventListener("click", () => sendPrompt(btn.dataset.prompt));
+    });
+
+    budgetBtn.addEventListener("click", () => {
+      const amount = window.prompt("¿Cuál es tu presupuesto para este mes en soles (PEN)?", "800");
+      if (amount && amount.trim()) {
+        sendPrompt(`mi presupuesto es ${amount.trim()} soles`);
+      }
+    });
+
+    pinBtn.addEventListener("click", () => pinOverlay.classList.add("open"));
+    pinForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setToken(pinInput.value.trim());
+      pinInput.value = "";
+      pinOverlay.classList.remove("open");
+      try {
+        await refreshData();
+      } catch (err) {
+        appendMessage(err.message, "agent", true);
+      }
+    });
+
+    init();
+  </script>
+</body>
+</html>

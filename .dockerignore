@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.git/
+.env
+credentials.json
+*.json.key
+gastos.csv
+agenda.csv
+*_presupuesto.json

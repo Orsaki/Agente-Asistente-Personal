@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Secretos y credenciales (NUNCA subir a GitHub)
+.env
+.env.*
+!.env.example
+credentials.json
+*service*account*.json
+mi-asistente-*.json
+*.json.key
+
+# Datos locales personales
+gastos.csv
+agenda.csv
+*_presupuesto.json

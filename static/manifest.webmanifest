@@ -1,0 +1,17 @@
+{
+  "name": "Mi Asistente Personal",
+  "short_name": "Asistente",
+  "description": "Asistente personal de presupuesto, gastos y calendario de exámenes.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

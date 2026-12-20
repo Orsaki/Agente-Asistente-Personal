@@ -1,0 +1,353 @@
+"""Pruebas unitarias para el agente controlador de gastos."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi import HTTPException
+
+from agent import ExpenseAgent
+from calendar_tools import GoogleCalendarRepository, LocalCalendarRepository
+from llm_gemini import GeminiLLMClient
+from llm_mock import RuleBasedMockLLM
+from server import ChatRequest, create_app
+from sheets_repo import GoogleSheetsRepository
+from tools import CSV_HEADERS, ExpenseRepository, build_tool_registry
+
+
+class _FakeWorksheet:
+    """Simula un worksheet de gspread en memoria para pruebas unitarias."""
+
+    def __init__(self, initial_rows: list[list[str]] | None = None) -> None:
+        self.rows: list[list[str]] = [list(r) for r in (initial_rows or [])]
+
+    def get_all_values(self) -> list[list[str]]:
+        return [list(r) for r in self.rows]
+
+    def append_row(
+        self, values: list[str], value_input_option: str = "RAW"
+    ) -> None:
+        self.rows.append([str(v) for v in values])
+
+    def insert_row(
+        self, values: list[str], index: int = 1, value_input_option: str = "RAW"
+    ) -> None:
+        self.rows.insert(max(0, index - 1), [str(v) for v in values])
+
+    def delete_rows(self, start_index: int) -> None:
+        self.rows.pop(start_index - 1)
+
+
+class TestExpenseAgent(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.csv_path = Path(self.tmp_dir.name) / "gastos_test.csv"
+        self.repo = ExpenseRepository(self.csv_path)
+        self.tools = build_tool_registry(self.repo)
+        self.agent = ExpenseAgent(
+            llm=RuleBasedMockLLM(), tools=self.tools, verbose=False
+        )
+
+    def tearDown(self) -> None:
+        self.tmp_dir.cleanup()
+
+    def test_register_and_summarize_expenses(self) -> None:
+        r1 = self.agent.handle_message("gaste 30 soles en almuerzo")
+        self.assertIn("S/ 30.00", r1)
+        self.assertIn("Alimentación", r1)
+
+        r2 = self.agent.handle_message("pague 12.50 soles de taxi")
+        self.assertIn("Transporte", r2)
+
+        resumen = self.agent.handle_message("cuanto llevo gastado?")
+        self.assertIn("2 gasto(s)", resumen)
+        self.assertIn("S/ 42.50", resumen)
+
+    def test_list_and_delete_last_expense(self) -> None:
+        self.agent.handle_message("gaste 20 soles en cafe")
+        self.agent.handle_message("gaste 50 soles en libro")
+
+        listed = self.agent.handle_message("muestra mis ultimos gastos")
+        self.assertIn("#1", listed)
+        self.assertIn("#2", listed)
+
+        deleted = self.agent.handle_message("borra el ultimo")
+        self.assertIn("#2", deleted)
+        self.assertEqual(len(self.repo.read_all()), 1)
+
+    def test_invalid_or_unknown_message_returns_help(self) -> None:
+        reply = self.agent.handle_message("hola que tal")
+        self.assertIn("No entendí", reply)
+
+
+class TestGoogleSheetsRepository(unittest.TestCase):
+    def test_initializes_headers_and_runs_agent_flow(self) -> None:
+        ws = _FakeWorksheet()
+        repo = GoogleSheetsRepository(worksheet=ws)
+        self.assertEqual(ws.rows[0], CSV_HEADERS)
+
+        agent = ExpenseAgent(
+            llm=RuleBasedMockLLM(),
+            tools=build_tool_registry(repo),
+            verbose=False,
+        )
+
+        r1 = agent.handle_message("gaste 25 soles en almuerzo")
+        self.assertIn("S/ 25.00", r1)
+        self.assertEqual(len(ws.rows), 2)
+
+        r2 = agent.handle_message("pague 10 dolares de netflix")
+        self.assertIn("$ 10.00", r2)
+        self.assertIn("Ocio", r2)
+
+        summary = agent.handle_message("cuanto llevo gastado?")
+        self.assertIn("2 gasto(s)", summary)
+        self.assertIn("S/ 25.00", summary)
+        self.assertIn("$ 10.00", summary)
+
+        deleted = agent.handle_message("borra el ultimo gasto")
+        self.assertIn("#2", deleted)
+        self.assertEqual(len(repo.read_all()), 1)
+
+    def test_delete_last_on_empty_sheet_returns_none(self) -> None:
+        ws = _FakeWorksheet([CSV_HEADERS])
+        repo = GoogleSheetsRepository(worksheet=ws)
+        self.assertIsNone(repo.delete_last())
+
+
+class _FakeHttpResponse:
+    def __init__(self, payload: dict, status_code: int = 200) -> None:
+        self._payload = payload
+        self.status_code = status_code
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+    def json(self) -> dict:
+        return self._payload
+
+
+class TestGeminiAndServer(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.csv_path = Path(self.tmp_dir.name) / "gastos_srv.csv"
+        self.agenda_path = Path(self.tmp_dir.name) / "agenda_srv.csv"
+        self.repo = ExpenseRepository(self.csv_path)
+        self.cal_repo = LocalCalendarRepository(self.agenda_path)
+
+    def tearDown(self) -> None:
+        self.tmp_dir.cleanup()
+
+    def test_gemini_client_executes_tool_call_and_final_answer(self) -> None:
+        calls: list[dict] = []
+
+        def fake_post(url, params=None, json=None, timeout=None):
+            calls.append(json)
+            if len(calls) == 1:
+                return _FakeHttpResponse(
+                    {
+                        "candidates": [
+                            {
+                                "content": {
+                                    "parts": [
+                                        {
+                                            "functionCall": {
+                                                "name": "registrar_gasto",
+                                                "args": {
+                                                    "monto": 18,
+                                                    "descripcion": "Café con leche",
+                                                    "categoria": "Alimentación",
+                                                    "moneda": "PEN",
+                                                },
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                )
+            return _FakeHttpResponse(
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [{"text": "Listo, anoté S/ 18.00 en Café con leche."}]
+                            }
+                        }
+                    ]
+                }
+            )
+
+        llm = GeminiLLMClient(api_key="test-key", http_post=fake_post)
+        agent = ExpenseAgent(
+            llm=llm, tools=build_tool_registry(self.repo), verbose=False
+        )
+        reply = agent.handle_message("me tomé un café de 18 soles")
+        self.assertIn("18.00", reply)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(self.repo.read_all()), 1)
+
+    def test_fastapi_chat_pin_and_telegram_whitelist(self) -> None:
+        sent_tg: list[dict] = []
+
+        def fake_tg_post(url, json=None, timeout=None):
+            sent_tg.append({"url": url, "json": json})
+            return _FakeHttpResponse({"ok": True})
+
+        app = create_app(
+            repo=self.repo,
+            calendar_repo=self.cal_repo,
+            llm=RuleBasedMockLLM(),
+            access_token="mi-pin-123",
+            telegram_bot_token="tg-token",
+            telegram_allowed_user_ids={999},
+            telegram_webhook_secret="tg-secret",
+            telegram_post=fake_tg_post,
+        )
+        routes = {r.path: r.endpoint for r in app.routes if hasattr(r, "endpoint")}
+
+        with self.assertRaises(HTTPException) as ctx:
+            routes["/api/chat"](ChatRequest(message="gaste 10 soles en pan"), x_access_token="mal")
+        self.assertEqual(ctx.exception.status_code, 401)
+
+        res = routes["/api/chat"](
+            ChatRequest(message="gaste 10 soles en pan"),
+            x_access_token="mi-pin-123",
+        )
+        self.assertIn("S/ 10.00", res["reply"])
+        self.assertEqual(res["summary"]["cantidad"], 1)
+
+        ignored = routes["/webhook/telegram"](
+            {"message": {"text": "gaste 5 soles en agua", "chat": {"id": 1}, "from": {"id": 111}}},
+            x_telegram_bot_api_secret_token="tg-secret",
+        )
+        self.assertEqual(ignored["ignored"], "unauthorized_user")
+        self.assertEqual(len(sent_tg), 0)
+
+        allowed = routes["/webhook/telegram"](
+            {"message": {"text": "gaste 15 soles en taxi", "chat": {"id": 1}, "from": {"id": 999}}},
+            x_telegram_bot_api_secret_token="tg-secret",
+        )
+        self.assertTrue(allowed["ok"])
+        self.assertEqual(len(sent_tg), 1)
+        self.assertIn("Transporte", sent_tg[0]["json"]["text"])
+
+    def test_budget_tracking_and_calendar_exam_flow(self) -> None:
+        tools = build_tool_registry(self.repo, calendar_repo=self.cal_repo)
+        agent = ExpenseAgent(llm=RuleBasedMockLLM(), tools=tools, verbose=False)
+
+        b_reply = agent.handle_message("mi presupuesto es 500 soles")
+        self.assertIn("S/ 500.00", b_reply)
+        self.assertIn("Te quedan S/ 500.00", b_reply)
+
+        e_reply = agent.handle_message("gaste 120 soles en supermercado")
+        self.assertIn("Te quedan S/ 380.00", e_reply)
+        self.assertIn("24.0%", e_reply)
+
+        rem_reply = agent.handle_message("cuanto me queda?")
+        self.assertIn("S/ 380.00", rem_reply)
+
+        cal_reply = agent.handle_message("agenda examen de Calculo mañana a las 10:30")
+        self.assertIn("Examen", cal_reply)
+        self.assertIn("10:30", cal_reply)
+
+        salida_reply = agent.handle_message("salida con silvia el 29 de diciembre de 4pm a 10pm")
+        self.assertIn("2026-12-29", salida_reply)
+        self.assertIn("16:00", salida_reply)
+        self.assertEqual(len(self.repo.read_all()), 1)
+
+        agenda_reply = agent.handle_message("que tengo en mi agenda?")
+        self.assertIn("Calculo", agenda_reply)
+        self.assertIn("Salida con silvia", agenda_reply)
+
+        agent.handle_message("borra el evento")
+        del_reply = agent.handle_message("borra el examen")
+        self.assertIn("eliminé de tu agenda", del_reply)
+        self.assertEqual(len(self.cal_repo.read_all()), 0)
+
+    def test_personal_rules_hostal_past_expense_future_plan_and_clarification(self) -> None:
+        tools = build_tool_registry(self.repo, calendar_repo=self.cal_repo)
+        agent = ExpenseAgent(llm=RuleBasedMockLLM(), tools=tools, verbose=False)
+
+        # 1) "40 soles h" -> Hostal, categoría Alojamiento, fecha hoy
+        r_h = agent.handle_message("40 soles h")
+        self.assertIn("S/ 40.00", r_h)
+        self.assertIn("Hostal", r_h)
+        self.assertIn("Alojamiento", r_h)
+
+        # 2) "ayer gaste en 40 h" -> Hostal, fecha ayer
+        r_ayer = agent.handle_message("ayer gaste en 40 h")
+        self.assertIn("S/ 40.00", r_ayer)
+        self.assertIn("Hostal", r_ayer)
+
+        # 3) "el 28 gaste en 40 h" -> monto 40 (NO 28), fecha día 28 pasada
+        r_28 = agent.handle_message("el 28 gaste en 40 h")
+        self.assertIn("S/ 40.00", r_28)
+        self.assertIn("Hostal", r_28)
+        self.assertIn("-28]", r_28)
+
+        # 4) Plan con mes + rango "30 de julio de 4 a 7pm" -> fecha futura, 16:00, 180 min
+        r_plan = agent.handle_message("30 de julio de 4 a 7pm salida con silvia")
+        self.assertIn("-07-30", r_plan)
+        self.assertIn("16:00", r_plan)
+        ev = self.cal_repo.read_all()[-1]
+        self.assertEqual(ev["duracion_minutos"], "180")
+        self.assertGreaterEqual(ev["fecha"], "2026-12-20")
+
+        # 5) Mensaje ambiguo -> pregunta antes de guardar, luego ejecuta según respuesta
+        q_reply = agent.handle_message("40 h")
+        self.assertIn("¿Lo anoto como **gasto** o como **plan en tu calendario**?", q_reply)
+        count_before = len(self.repo.read_all())
+        confirm_reply = agent.handle_message("gasto")
+        self.assertIn("S/ 40.00", confirm_reply)
+        self.assertIn("Hostal", confirm_reply)
+        self.assertEqual(len(self.repo.read_all()), count_before + 1)
+
+    def test_google_calendar_repository_with_fake_session(self) -> None:
+        class _FakeCalSession:
+            def __init__(self) -> None:
+                self.items: dict[str, dict] = {}
+
+            def post(self, url, json=None, timeout=None):
+                item = {
+                    "id": "evt_1",
+                    "summary": json["summary"],
+                    "description": json.get("description", ""),
+                    "start": json["start"],
+                    "end": json["end"],
+                }
+                self.items["evt_1"] = item
+                return _FakeHttpResponse(item)
+
+            def get(self, url, params=None, timeout=None):
+                if url.endswith("/evt_1"):
+                    return _FakeHttpResponse(self.items["evt_1"])
+                return _FakeHttpResponse({"items": list(self.items.values())})
+
+            def delete(self, url, timeout=None):
+                self.items.pop("evt_1", None)
+                return _FakeHttpResponse({})
+
+        gcal = GoogleCalendarRepository(
+            calendar_id="user@gmail.com", session=_FakeCalSession()
+        )
+        created = gcal.add_event(
+            titulo="Examen de Física",
+            fecha="2026-12-25",
+            hora="09:00",
+            categoria="Examen",
+        )
+        self.assertEqual(created["id"], "evt_1")
+        self.assertEqual(created["hora"], "09:00")
+        self.assertEqual(len(gcal.list_events(fecha_desde="2026-12-20")), 1)
+        removed = gcal.delete_event()
+        self.assertIsNotNone(removed)
+        self.assertEqual(len(gcal.list_events(fecha_desde="2026-12-20")), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
