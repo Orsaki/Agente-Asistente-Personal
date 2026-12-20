@@ -1,11 +1,11 @@
 {
   "name": "Mi Asistente Personal",
   "short_name": "Asistente",
-  "description": "Asistente personal de presupuesto, gastos y calendario de exámenes.",
+  "description": "Control financiero personal y de pareja, insights semanales y calendario.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b1120",
-  "theme_color": "#0f766e",
+  "background_color": "#F6F7FB",
+  "theme_color": "#5B46F6",
   "icons": [
     {
       "src": "/static/icon.svg",

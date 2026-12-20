@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f766e" />
+  <meta name="theme-color" content="#5B46F6" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Asistente" />
   <link rel="manifest" href="/static/manifest.webmanifest" />
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
@@ -13,467 +13,708 @@
   <title>Mi Asistente</title>
   <style>
     :root {
-      --bg: #0b1120;
-      --surface: #111827;
-      --surface-2: #1e293b;
-      --border: #263248;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --accent: #14b8a6;
-      --accent-dark: #0f766e;
-      --warn: #fbbf24;
-      --danger: #f87171;
+      --bg: #F6F7FB;
+      --card: #FFFFFF;
+      --border: #E5E7EB;
+      --text: #111827;
+      --muted: #6B7280;
+      --accent: #5B46F6;
+      --accent-soft: #EFEDFF;
+      --emerald: #059669;
+      --emerald-soft: #ECFDF5;
+      --danger: #DC2626;
+      --warn: #D97706;
     }
-    * { box-sizing: border-box; }
+    body.theme-pareja {
+      --accent: #DB2777;
+      --accent-soft: #FCE7F3;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
       min-height: 100dvh;
-      display: flex;
-      flex-direction: column;
     }
-    .app {
-      width: 100%;
-      max-width: 560px;
+    .shell {
+      max-width: 480px;
       margin: 0 auto;
       min-height: 100dvh;
       display: flex;
       flex-direction: column;
-      padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
-      gap: 10px;
+      position: relative;
+      padding-bottom: calc(82px + env(safe-area-inset-bottom));
     }
-    header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 4px 2px;
-    }
-    .brand { display: flex; align-items: center; gap: 10px; }
-    .brand img { width: 32px; height: 32px; border-radius: 8px; }
-    .brand h1 { font-size: 1.05rem; margin: 0; }
-    .badges { display: flex; gap: 6px; align-items: center; }
-    .pill {
-      font-size: 0.72rem;
-      padding: 4px 8px;
-      border-radius: 999px;
-      background: var(--surface-2);
-      color: var(--muted);
-      border: 1px solid var(--border);
-    }
-    .icon-btn {
-      background: var(--surface-2);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 5px 10px;
-      font-size: 0.76rem;
-      cursor: pointer;
-    }
-    .summary-card {
-      background: linear-gradient(135deg, #134e4a, #0f172a);
-      border: 1px solid #1f5c57;
-      border-radius: 16px;
-      padding: 14px 16px;
+    .screen {
+      padding: 16px 16px 24px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 14px;
     }
-    .summary-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
+    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .row-center { display: flex; align-items: center; gap: 8px; }
+    h1.title { font-size: 1.45rem; font-weight: 800; margin: 0; letter-spacing: -0.02em; }
+    h2.section-title { font-size: 1.15rem; font-weight: 800; margin: 0; }
+    .sub { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid #ECEEF5;
+      border-radius: 22px;
+      padding: 16px;
+      box-shadow: 0 4px 18px rgba(17, 24, 39, 0.04);
     }
-    .summary-label {
-      font-size: 0.74rem;
-      color: #99f6e4;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-    .budget-btn {
-      background: rgba(15, 23, 42, 0.55);
-      color: #99f6e4;
-      border: 1px solid rgba(94, 234, 212, 0.35);
-      border-radius: 999px;
-      padding: 3px 10px;
-      font-size: 0.74rem;
-      cursor: pointer;
-    }
-    .summary-total { font-size: 1.45rem; font-weight: 700; }
-    .summary-sub { font-size: 0.82rem; color: #cbd5e1; }
-    .progress-track {
-      width: 100%;
-      height: 8px;
-      background: rgba(15, 23, 42, 0.65);
-      border-radius: 999px;
-      overflow: hidden;
-      display: none;
-    }
-    .progress-fill {
-      height: 100%;
-      width: 0%;
-      background: var(--accent);
-      border-radius: 999px;
-      transition: width 0.25s ease, background 0.25s ease;
-    }
-    .summary-cats { display: flex; flex-wrap: wrap; gap: 6px; }
-    .cat-chip {
-      font-size: 0.74rem;
-      background: rgba(15, 23, 42, 0.55);
-      border: 1px solid rgba(94, 234, 212, 0.25);
-      padding: 3px 9px;
-      border-radius: 999px;
-      color: #e2e8f0;
-    }
-    .chat-box {
-      flex: 1;
-      min-height: 210px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 12px;
-      overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .msg {
-      max-width: 88%;
-      padding: 10px 13px;
-      border-radius: 14px;
-      font-size: 0.92rem;
-      line-height: 1.42;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-    .msg.user {
-      align-self: flex-end;
-      background: var(--accent-dark);
-      color: #f0fdfa;
-      border-bottom-right-radius: 4px;
-    }
-    .msg.agent {
-      align-self: flex-start;
-      background: var(--surface-2);
-      color: var(--text);
-      border-bottom-left-radius: 4px;
-    }
-    .msg.error { color: var(--danger); }
-    .quick-actions {
-      display: flex;
-      gap: 6px;
-      overflow-x: auto;
-      padding-bottom: 2px;
-    }
-    .quick-btn {
-      white-space: nowrap;
-      background: var(--surface);
-      color: #cbd5e1;
-      border: 1px solid var(--border);
+    .pill-btn {
+      border: none;
       border-radius: 999px;
       padding: 6px 12px;
-      font-size: 0.79rem;
-      cursor: pointer;
-    }
-    form.composer { display: flex; gap: 8px; }
-    form.composer input {
-      flex: 1;
-      background: var(--surface);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 12px 14px;
-      font-size: 0.98rem;
-      outline: none;
-    }
-    form.composer input:focus { border-color: var(--accent); }
-    form.composer button {
-      background: var(--accent);
-      color: #042f2e;
+      font-size: 0.76rem;
       font-weight: 700;
-      border: none;
-      border-radius: 14px;
-      padding: 0 18px;
-      font-size: 0.95rem;
+      background: var(--accent-soft);
+      color: var(--accent);
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
     }
-    form.composer button:disabled { opacity: 0.5; cursor: not-allowed; }
-    .panels {
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 8px;
+    .icon-circle {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 1px solid #ECEEF5;
+      background: var(--card);
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 0.95rem;
+      box-shadow: 0 2px 8px rgba(17, 24, 39, 0.04);
     }
-    details.panel {
-      background: var(--surface);
-      border: 1px solid var(--border);
+
+    /* Resumen Home */
+    .money-big { font-size: 1.65rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }
+    .money-rem { font-size: 1.25rem; font-weight: 800; color: var(--emerald); text-align: right; line-height: 1.1; }
+    .money-rem.over { color: var(--danger); }
+    .micro { font-size: 0.72rem; color: var(--muted); margin-top: 3px; }
+    .progress-wrap { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+    .progress-track { flex: 1; height: 10px; background: #EFEFF5; border-radius: 999px; overflow: hidden; }
+    .progress-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.3s ease; }
+    .pct-label { font-size: 0.78rem; font-weight: 800; color: var(--text); min-width: 34px; text-align: right; }
+    .goal-box {
+      margin-top: 12px;
+      background: var(--accent-soft);
       border-radius: 14px;
       padding: 10px 12px;
-      font-size: 0.85rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      gap: 8px;
     }
-    details.panel summary { cursor: pointer; color: var(--muted); font-weight: 600; }
-    .item-list { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
-    .list-row {
+    .goal-box strong { color: var(--accent); }
+
+    /* Barrita rápida de escritura en Inicio */
+    .quick-form {
+      background: var(--card);
+      border: 1.5px solid #E5E7F0;
+      border-radius: 20px;
+      padding: 8px 8px 8px 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 4px 16px rgba(17, 24, 39, 0.04);
+    }
+    .quick-form:focus-within { border-color: var(--accent); }
+    .spark-badge {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--accent-soft);
+      color: var(--accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.95rem;
+      flex-shrink: 0;
+    }
+    .quick-form input {
+      flex: 1;
+      border: none;
+      outline: none;
+      background: transparent;
+      font-size: 0.92rem;
+      color: var(--text);
+      min-width: 0;
+    }
+    .quick-form button {
+      border: none;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 700;
+      font-size: 0.84rem;
+      padding: 9px 15px;
+      border-radius: 14px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .quick-form button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .account-hint {
+      text-align: center;
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+    .account-hint strong { color: var(--accent); }
+
+    /* Respuesta del asistente en Inicio */
+    .reply-card {
+      background: var(--card);
+      border: 1px solid #E5E7F0;
+      border-left: 4px solid var(--accent);
+      border-radius: 18px;
+      padding: 13px 14px;
+      font-size: 0.88rem;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      box-shadow: 0 4px 16px rgba(17, 24, 39, 0.04);
+    }
+    .reply-card.error { border-left-color: var(--danger); color: var(--danger); }
+    .reply-actions { display: flex; gap: 8px; margin-top: 10px; }
+    .chip-choice {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-weight: 700;
+      font-size: 0.78rem;
+      padding: 6px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    /* Calendario */
+    .week-strip {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
+      background: var(--card);
+      border-radius: 20px;
+      padding: 8px;
+      border: 1px solid #ECEEF5;
+    }
+    .day-btn {
+      border: none;
+      background: transparent;
+      border-radius: 14px;
+      padding: 8px 2px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+      color: var(--text);
+    }
+    .day-btn .dl { font-size: 0.68rem; color: var(--muted); }
+    .day-btn .dn { font-size: 0.84rem; font-weight: 800; }
+    .day-btn .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: 0; }
+    .day-btn.has-ev .dot { opacity: 1; }
+    .day-btn.active { background: var(--accent); color: #fff; }
+    .day-btn.active .dl { color: rgba(255,255,255,0.82); }
+    .day-btn.active .dot { background: #fff; }
+
+    .ev-row {
+      display: flex;
+      gap: 10px;
+      align-items: stretch;
+    }
+    .ev-time { width: 46px; font-size: 0.74rem; font-weight: 700; color: var(--muted); padding-top: 12px; flex-shrink: 0; }
+    .ev-card {
+      flex: 1;
+      background: var(--accent-soft);
+      border-radius: 18px;
+      padding: 12px 14px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      padding-top: 6px;
-      border-top: 1px solid var(--border);
     }
-    .row-meta { color: var(--muted); font-size: 0.75rem; }
-    .tag {
-      font-size: 0.72rem;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      color: #99f6e4;
+    .ev-card.alt { background: #FEF3C7; }
+    .ev-card.green { background: #ECFDF5; }
+
+    /* Insights */
+    .month-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--card);
+      border: 1px solid #ECEEF5;
+      border-radius: 18px;
+      padding: 8px 12px;
     }
-    .pin-overlay {
+    .month-nav {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: none;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 1rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .month-nav:disabled { opacity: 0.35; cursor: not-allowed; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .kpi-box {
+      background: var(--card);
+      border: 1px solid #ECEEF5;
+      border-radius: 18px;
+      padding: 12px 10px;
+    }
+    .kpi-val { font-size: 0.98rem; font-weight: 800; margin-top: 3px; }
+    .bars-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      align-items: end;
+      height: 132px;
+      padding-top: 18px;
+    }
+    .bar-col {
+      border: none;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      cursor: pointer;
+      padding: 0;
+    }
+    .bar-val { font-size: 0.68rem; font-weight: 700; color: var(--muted); }
+    .bar-col.selected .bar-val { color: var(--text); }
+    .bar-rect {
+      width: 38px;
+      border-radius: 10px 10px 4px 4px;
+      background: var(--accent);
+      opacity: 0.35;
+      transition: all 0.2s ease;
+    }
+    .bar-col.selected .bar-rect { opacity: 1; transform: scaleY(1.03); }
+    .bar-col.empty .bar-rect { background: #E5E7EB; opacity: 1; }
+    .bar-lbl { font-size: 0.72rem; font-weight: 700; color: var(--muted); }
+    .bar-col.selected .bar-lbl { color: var(--accent); text-decoration: underline; }
+
+    .donut-wrap { display: flex; align-items: center; gap: 16px; }
+    .cat-list { flex: 1; display: flex; flex-direction: column; gap: 5px; }
+    .cat-btn {
+      border: none;
+      background: transparent;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 8px;
+      border-radius: 10px;
+      font-size: 0.8rem;
+      cursor: pointer;
+      color: var(--text);
+    }
+    .cat-btn:hover, .cat-btn.selected { background: var(--bg); font-weight: 700; }
+    .cat-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 7px; }
+
+    .tx-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 0;
+      border-top: 1px solid #F1F3F9;
+    }
+    .tx-item:first-child { border-top: none; padding-top: 4px; }
+    .tx-title { font-size: 0.86rem; font-weight: 700; }
+    .tx-meta { font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
+    .tx-amt { font-size: 0.88rem; font-weight: 800; white-space: nowrap; }
+    .tx-amt.income { color: var(--emerald); }
+    .del-btn {
+      border: none;
+      background: transparent;
+      color: #9CA3AF;
+      cursor: pointer;
+      font-size: 0.95rem;
+      padding: 4px;
+    }
+    .del-btn:hover { color: var(--danger); }
+
+    /* Barra inferior fija */
+    .bottom-nav {
       position: fixed;
-      inset: 0;
-      background: rgba(11, 17, 32, 0.96);
-      display: none;
+      bottom: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 100%;
+      max-width: 480px;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid #ECEEF5;
+      padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+      z-index: 15;
+    }
+    .nav-btn {
+      border: none;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      color: #9CA3AF;
+      cursor: pointer;
+      min-width: 56px;
+    }
+    .nav-btn.active { color: var(--accent); }
+    .nav-btn .ico { font-size: 1.2rem; line-height: 1.1; }
+    .fab {
+      margin-top: -28px;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      border: 4px solid var(--bg);
+      background: var(--accent);
+      color: #fff;
+      font-size: 1.7rem;
+      font-weight: 300;
+      display: flex;
       align-items: center;
       justify-content: center;
-      padding: 20px;
-      z-index: 20;
+      box-shadow: 0 8px 20px rgba(91, 70, 246, 0.35);
+      cursor: pointer;
     }
-    .pin-overlay.open { display: flex; }
-    .pin-card {
+
+    /* Pantallas superpuestas (PIN, Selector de Cuenta, Modal +) */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: var(--bg);
+      z-index: 30;
+      display: none;
+      flex-direction: column;
+      overflow-y: auto;
+    }
+    .overlay.open { display: flex; }
+    .overlay-inner {
       width: 100%;
-      max-width: 340px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 20px;
+      max-width: 480px;
+      margin: 0 auto;
+      padding: 20px 18px calc(24px + env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      flex: 1;
+    }
+    .chooser-card {
+      width: 100%;
+      text-align: left;
+      background: var(--card);
+      border: 2px solid transparent;
+      border-radius: 24px;
+      padding: 18px;
+      box-shadow: 0 6px 20px rgba(17, 24, 39, 0.05);
+      cursor: pointer;
       display: flex;
       flex-direction: column;
       gap: 12px;
     }
-    .pin-card h2 { margin: 0; font-size: 1.1rem; }
-    .pin-card p { margin: 0; color: var(--muted); font-size: 0.88rem; }
-    .pin-card input {
-      background: var(--surface-2);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 12px;
-      font-size: 1rem;
+    .chooser-card:hover { border-color: var(--accent); }
+    .chooser-card.pareja:hover { border-color: #DB2777; }
+    .avatar-sq {
+      width: 46px;
+      height: 46px;
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.4rem;
     }
-    .pin-card button {
-      background: var(--accent);
-      color: #042f2e;
-      font-weight: 700;
+    .seg-tabs {
+      display: flex;
+      background: var(--accent-soft);
+      padding: 4px;
+      border-radius: 14px;
+      gap: 4px;
+    }
+    .seg-tab {
+      flex: 1;
       border: none;
+      background: transparent;
+      padding: 8px;
       border-radius: 10px;
-      padding: 10px;
-      font-size: 0.95rem;
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--muted);
       cursor: pointer;
     }
+    .seg-tab.active { background: #fff; color: var(--accent); box-shadow: 0 2px 6px rgba(0,0,0,0.06); }
+    .amount-hero {
+      background: var(--accent-soft);
+      border-radius: 20px;
+      padding: 18px;
+      text-align: center;
+    }
+    .amount-hero input {
+      width: 100%;
+      border: none;
+      outline: none;
+      background: transparent;
+      text-align: center;
+      font-size: 2rem;
+      font-weight: 800;
+      color: var(--text);
+    }
+    .cat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .cat-tile {
+      border: 2px solid #ECEEF5;
+      background: var(--card);
+      border-radius: 18px;
+      padding: 12px 6px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .cat-tile.selected { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+    .field-lbl { font-size: 0.76rem; font-weight: 700; color: var(--muted); margin-bottom: 6px; display: block; }
+    .field-input {
+      width: 100%;
+      background: var(--card);
+      border: 1.5px solid #E5E7F0;
+      border-radius: 14px;
+      padding: 11px 13px;
+      font-size: 0.92rem;
+      color: var(--text);
+      outline: none;
+    }
+    .field-input:focus { border-color: var(--accent); }
+    .primary-btn {
+      width: 100%;
+      border: none;
+      border-radius: 999px;
+      padding: 14px;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 800;
+      font-size: 0.95rem;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(91, 70, 246, 0.25);
+    }
+    .primary-btn.emerald { background: var(--emerald); box-shadow: 0 8px 20px rgba(5, 150, 105, 0.25); }
+    .primary-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .hidden { display: none !important; }
   </style>
 </head>
 <body>
-  <div class="app">
-    <header>
-      <div class="brand">
-        <img src="/static/icon.svg" alt="Mi Asistente" />
-        <h1>Mi Asistente</h1>
+  <div class="shell">
+    <main id="screenRoot" class="screen"></main>
+
+    <!-- Barra inferior -->
+    <nav id="bottomNav" class="bottom-nav hidden">
+      <button class="nav-btn active" id="nav-home" onclick="switchTab('home')">
+        <span class="ico">🏠</span><span>Inicio</span>
+      </button>
+      <button class="nav-btn" id="nav-calendar" onclick="switchTab('calendar')">
+        <span class="ico">📅</span><span>Calendario</span>
+      </button>
+      <button class="fab" onclick="openAddModal('expense')" aria-label="Agregar">+</button>
+      <button class="nav-btn" id="nav-insights" onclick="switchTab('insights')">
+        <span class="ico">📊</span><span>Insights</span>
+      </button>
+      <button class="nav-btn" id="nav-accounts" onclick="openAccountChooser()">
+        <span class="ico">⇄</span><span>Cuentas</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- OVERLAY: PIN PRIVADO -->
+  <div id="pinOverlay" class="overlay">
+    <div class="overlay-inner" style="justify-content:center;">
+      <div class="card" style="padding:24px; display:flex; flex-direction:column; gap:14px;">
+        <div style="text-align:center;">
+          <img src="/static/icon.svg" alt="" style="width:52px;height:52px;border-radius:14px;margin-bottom:8px;" />
+          <h1 class="title" style="font-size:1.3rem;">Acceso privado</h1>
+          <div class="sub">Ingresa tu PIN personal o el PIN de pareja</div>
+        </div>
+        <form id="pinForm" style="display:flex; flex-direction:column; gap:12px;">
+          <input id="pinInput" class="field-input" type="password" inputmode="numeric" placeholder="Tu PIN" required style="text-align:center; font-size:1.2rem; letter-spacing:0.2em;" />
+          <div id="pinError" class="micro" style="color:var(--danger); text-align:center;"></div>
+          <button type="submit" class="primary-btn">Entrar</button>
+        </form>
       </div>
-      <div class="badges">
-        <span id="statusPill" class="pill">Conectando...</span>
-        <button id="pinBtn" class="icon-btn" type="button" style="display:none;">PIN</button>
-      </div>
-    </header>
-
-    <section class="summary-card">
-      <div class="summary-head">
-        <div id="summaryLabel" class="summary-label">Saldo y gastos</div>
-        <button id="budgetBtn" class="budget-btn" type="button">Definir presupuesto</button>
-      </div>
-      <div id="summaryTotal" class="summary-total">—</div>
-      <div id="summarySub" class="summary-sub"></div>
-      <div id="progressTrack" class="progress-track">
-        <div id="progressFill" class="progress-fill"></div>
-      </div>
-      <div id="summaryCats" class="summary-cats"></div>
-    </section>
-
-    <main id="chatBox" class="chat-box">
-      <div class="msg agent">Hola 👋 Soy tu asistente personal. Puedes decirme tu presupuesto ("mi presupuesto es 800 soles"), anotar gastos ("gasté 20 soles en almuerzo") o agendar exámenes ("agenda examen de Cálculo el viernes a las 10:00").</div>
-    </main>
-
-    <div class="quick-actions">
-      <button class="quick-btn" data-prompt="¿cuánto me queda?">¿Cuánto queda?</button>
-      <button class="quick-btn" data-prompt="¿qué tengo en mi agenda?">Ver agenda</button>
-      <button class="quick-btn" data-prompt="muestra mis últimos gastos">Últimos gastos</button>
-      <button class="quick-btn" data-prompt="borra el último gasto">Borrar último gasto</button>
-    </div>
-
-    <form id="composer" class="composer">
-      <input id="msgInput" type="text" placeholder="Gasto, presupuesto o examen..." autocomplete="off" />
-      <button id="sendBtn" type="submit">Enviar</button>
-    </form>
-
-    <div class="panels">
-      <details id="agendaPanel" class="panel">
-        <summary>📅 Próximos exámenes y eventos</summary>
-        <div id="agendaList" class="item-list">Sin eventos próximos.</div>
-      </details>
-
-      <details class="panel">
-        <summary>💸 Últimos gastos</summary>
-        <div id="recentList" class="item-list">Sin registros aún.</div>
-      </details>
     </div>
   </div>
 
-  <div id="pinOverlay" class="pin-overlay">
-    <form id="pinForm" class="pin-card">
-      <h2>Acceso privado</h2>
-      <p>Ingresa tu clave personal (APP_ACCESS_TOKEN) para desbloquear tu asistente.</p>
-      <input id="pinInput" type="password" placeholder="Tu clave secreta" required />
-      <button type="submit">Entrar</button>
-    </form>
+  <!-- OVERLAY: SELECCIÓN DE CUENTA (SOLO DUEÑO) -->
+  <div id="chooserOverlay" class="overlay">
+    <div class="overlay-inner" style="justify-content:space-between;">
+      <div style="padding-top:18px;">
+        <span class="pill-btn" style="margin-bottom:10px;">Bienvenido</span>
+        <h1 class="title">¿Qué cuenta quieres abrir?</h1>
+        <div class="sub" style="margin-top:6px;">Tus finanzas personales y las de pareja se guardan totalmente separadas.</div>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:14px; margin:auto 0;">
+        <button class="chooser-card" onclick="enterAccount('personal')">
+          <div class="row-between">
+            <div class="row-center" style="gap:12px;">
+              <div class="avatar-sq" style="background:#EFEDFF; color:#5B46F6;">👤</div>
+              <div>
+                <div style="font-weight:800; font-size:1rem;">Personal (Daniel)</div>
+                <div class="micro">Tus gastos, ingresos y calendario</div>
+              </div>
+            </div>
+            <span style="color:#9CA3AF; font-weight:800;">→</span>
+          </div>
+          <div class="row-between" style="background:#F6F7FB; padding:10px 12px; border-radius:14px; font-size:0.82rem;">
+            <span style="color:var(--muted);">Resumen del mes</span>
+            <strong id="chooserPersonalVal" style="color:var(--emerald);">Cargando...</strong>
+          </div>
+        </button>
+
+        <button class="chooser-card pareja" onclick="enterAccount('pareja')">
+          <div class="row-between">
+            <div class="row-center" style="gap:12px;">
+              <div class="avatar-sq" style="background:#FCE7F3; color:#DB2777;">💑</div>
+              <div>
+                <div style="font-weight:800; font-size:1rem;">Cuenta de Pareja</div>
+                <div class="micro">Gastos e ingresos del plan conjunto</div>
+              </div>
+            </div>
+            <span style="color:#9CA3AF; font-weight:800;">→</span>
+          </div>
+          <div class="row-between" style="background:#FDF2F8; padding:10px 12px; border-radius:14px; font-size:0.82rem;">
+            <span style="color:var(--muted);">Resumen del mes</span>
+            <strong id="chooserParejaVal" style="color:var(--emerald);">Cargando...</strong>
+          </div>
+        </button>
+      </div>
+
+      <div style="text-align:center;">
+        <button class="pill-btn" style="background:#ECEEF5; color:var(--muted);" onclick="logoutPin()">Cambiar PIN</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- OVERLAY: MODAL "+" (GASTO / INGRESO / PLAN) -->
+  <div id="addOverlay" class="overlay">
+    <div class="overlay-inner">
+      <div class="row-between">
+        <button class="icon-circle" onclick="closeAddModal()">←</button>
+        <h2 id="addTitle" class="section-title">Agregar gasto</h2>
+        <div style="width:36px;"></div>
+      </div>
+
+      <div id="addModeTabs" class="seg-tabs">
+        <button id="tab-expense" class="seg-tab active" onclick="openAddModal('expense')">Gasto</button>
+        <button id="tab-income" class="seg-tab" onclick="openAddModal('income')">Ingreso</button>
+        <button id="tab-plan" class="seg-tab" onclick="openAddModal('plan')">Plan</button>
+      </div>
+
+      <div id="addBody" style="display:flex; flex-direction:column; gap:14px;"></div>
+    </div>
   </div>
 
   <script>
-    const TOKEN_KEY = "gastos_access_token";
+    const TOKEN_KEY = "asistente_access_token";
     const SYMBOLS = { PEN: "S/", USD: "$", EUR: "€" };
+    const MONTH_NAMES = [
+      "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+      "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
+    ];
+    const WEEKDAYS_SHORT = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+    const CAT_COLORS = ["#5B46F6", "#3B82F6", "#F59E0B", "#10B981", "#EC4899", "#8B5CF6", "#14B8A6"];
 
-    const chatBox = document.getElementById("chatBox");
-    const composer = document.getElementById("composer");
-    const msgInput = document.getElementById("msgInput");
-    const sendBtn = document.getElementById("sendBtn");
-    const statusPill = document.getElementById("statusPill");
-    const summaryLabel = document.getElementById("summaryLabel");
-    const summaryTotal = document.getElementById("summaryTotal");
-    const summarySub = document.getElementById("summarySub");
-    const progressTrack = document.getElementById("progressTrack");
-    const progressFill = document.getElementById("progressFill");
-    const budgetBtn = document.getElementById("budgetBtn");
-    const summaryCats = document.getElementById("summaryCats");
-    const recentList = document.getElementById("recentList");
-    const agendaList = document.getElementById("agendaList");
-    const agendaPanel = document.getElementById("agendaPanel");
-    const pinOverlay = document.getElementById("pinOverlay");
-    const pinForm = document.getElementById("pinForm");
-    const pinInput = document.getElementById("pinInput");
-    const pinBtn = document.getElementById("pinBtn");
+    const state = {
+      role: "owner",
+      allowedAccounts: ["personal", "pareja"],
+      calendarEnabled: true,
+      account: "personal",
+      tab: "home",
+      summary: null,
+      insights: null,
+      agenda: [],
+      selectedMonth: new Date().toISOString().slice(0, 7),
+      selectedWeek: null,
+      selectedCat: null,
+      selectedCalDate: todayIso(),
+      calWeekOffset: 0,
+      lastReply: null,
+      lastReplyError: false,
+      lastReplyNeedsChoice: false,
+      formCategory: "Alimentación",
+      busy: false,
+    };
+
+    function todayIso() {
+      const d = new Date();
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    }
+
+    function addDaysIso(baseIso, delta) {
+      const [y, m, d] = baseIso.split("-").map(Number);
+      const dt = new Date(y, m - 1, d + delta);
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    }
+
+    function shiftMonthKey(monthKey, delta) {
+      const [y, m] = monthKey.split("-").map(Number);
+      const dt = new Date(y, m - 1 + delta, 1);
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+    }
+
+    function formatMonthLabel(monthKey) {
+      const [y, m] = monthKey.split("-").map(Number);
+      return `${MONTH_NAMES[(m || 1) - 1]} ${y}`;
+    }
+
+    function formatMoney(amount, currency = "PEN") {
+      const sym = SYMBOLS[currency] || currency;
+      return `${sym} ${Number(amount || 0).toFixed(2)}`;
+    }
+
+    function weekOfMonth(dateStr) {
+      const day = parseInt((dateStr || "2026-01-01").slice(8, 10), 10) || 1;
+      if (day <= 7) return 1;
+      if (day <= 14) return 2;
+      if (day <= 21) return 3;
+      return 4;
+    }
+
+    function daysLeftInMonth() {
+      const now = new Date();
+      const last = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      return Math.max(1, last - now.getDate() + 1);
+    }
+
+    function escapeHtml(s) {
+      return String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
 
     function getToken() { return localStorage.getItem(TOKEN_KEY) || ""; }
     function setToken(v) { localStorage.setItem(TOKEN_KEY, v); }
-
-    function appendMessage(text, role, isError = false) {
-      const div = document.createElement("div");
-      div.className = `msg ${role}${isError ? " error" : ""}`;
-      div.textContent = text;
-      chatBox.appendChild(div);
-      chatBox.scrollTop = chatBox.scrollHeight;
-    }
-
-    function formatMoney(amount, currency) {
-      const sym = SYMBOLS[currency] || currency;
-      return `${sym} ${Number(amount).toFixed(2)}`;
-    }
-
-    function renderSummary(summary) {
-      const b = summary.estado_presupuesto;
-      if (b) {
-        budgetBtn.textContent = "Cambiar tope";
-        summaryLabel.textContent = `Presupuesto ${b.mes}`;
-        if (b.restante >= 0) {
-          summaryTotal.textContent = `Quedan ${formatMoney(b.restante, b.moneda)}`;
-          summaryTotal.style.color = "#f8fafc";
-        } else {
-          summaryTotal.textContent = `Excedido ${formatMoney(Math.abs(b.restante), b.moneda)}`;
-          summaryTotal.style.color = "var(--danger)";
-        }
-        summarySub.textContent = `Gastado ${formatMoney(b.gastado, b.moneda)} de ${formatMoney(b.presupuesto, b.moneda)} (${b.porcentaje_usado}%)`;
-        progressTrack.style.display = "block";
-        const clamped = Math.min(100, Math.max(0, Number(b.porcentaje_usado)));
-        progressFill.style.width = `${clamped}%`;
-        progressFill.style.background =
-          b.porcentaje_usado >= 100
-            ? "var(--danger)"
-            : b.porcentaje_usado >= 80
-            ? "var(--warn)"
-            : "var(--accent)";
-      } else {
-        budgetBtn.textContent = "Definir presupuesto";
-        summaryLabel.textContent = "Total gastado";
-        const currencies = Object.entries(summary.totales_por_moneda || {});
-        summaryTotal.style.color = "#f8fafc";
-        summaryTotal.textContent = currencies.length
-          ? currencies.map(([c, v]) => formatMoney(v, c)).join(" · ")
-          : "S/ 0.00";
-        summarySub.textContent = "Define un monto para ver cuánto saldo te va quedando.";
-        progressTrack.style.display = "none";
-      }
-
-      summaryCats.innerHTML = "";
-      for (const [cat, val] of Object.entries(summary.totales_por_categoria || {})) {
-        const chip = document.createElement("span");
-        chip.className = "cat-chip";
-        chip.textContent = `${cat}: ${Number(val).toFixed(2)}`;
-        summaryCats.appendChild(chip);
-      }
-    }
-
-    function renderRecent(items) {
-      if (!items || !items.length) {
-        recentList.textContent = "Sin registros aún.";
-        return;
-      }
-      recentList.innerHTML = "";
-      for (const item of [...items].reverse()) {
-        const row = document.createElement("div");
-        row.className = "list-row";
-
-        const left = document.createElement("div");
-        const title = document.createElement("div");
-        title.textContent = item.descripcion;
-        const meta = document.createElement("div");
-        meta.className = "row-meta";
-        meta.textContent = `${item.fecha} · ${item.categoria}`;
-        left.append(title, meta);
-
-        const right = document.createElement("strong");
-        right.textContent = formatMoney(item.monto, item.moneda);
-        row.append(left, right);
-        recentList.appendChild(row);
-      }
-    }
-
-    function renderAgenda(items) {
-      if (!items || !items.length) {
-        agendaList.textContent = "Sin exámenes ni eventos próximos.";
-        return;
-      }
-      agendaPanel.open = true;
-      agendaList.innerHTML = "";
-      for (const ev of items) {
-        const row = document.createElement("div");
-        row.className = "list-row";
-
-        const left = document.createElement("div");
-        const title = document.createElement("div");
-        title.textContent = ev.titulo;
-        const meta = document.createElement("div");
-        meta.className = "row-meta";
-        meta.textContent = ev.hora ? `${ev.fecha} · ${ev.hora}` : `${ev.fecha} · Todo el día`;
-        left.append(title, meta);
-
-        const tag = document.createElement("span");
-        tag.className = "tag";
-        tag.textContent = ev.categoria || "General";
-        row.append(left, tag);
-        agendaList.appendChild(row);
-      }
-    }
 
     async function apiFetch(url, options = {}) {
       const headers = { ...(options.headers || {}) };
@@ -481,98 +722,786 @@
       if (token) headers["X-Access-Token"] = token;
       const res = await fetch(url, { ...options, headers });
       if (res.status === 401) {
-        pinOverlay.classList.add("open");
-        throw new Error("PIN incorrecto o requerido.");
+        showPinOverlay("PIN incorrecto o requerido.");
+        throw new Error("PIN incorrecto.");
       }
       if (!res.ok) {
-        const detail = await res.text();
-        throw new Error(detail || "Error de servidor");
+        let msg = "Error de servidor";
+        try {
+          const j = await res.json();
+          msg = j.detail || msg;
+        } catch (_) {}
+        throw new Error(msg);
       }
       return res.json();
     }
 
-    async function refreshData() {
-      const [summary, expenses, agenda] = await Promise.all([
-        apiFetch("/api/summary"),
-        apiFetch("/api/expenses?limite=6"),
-        apiFetch("/api/agenda?limite=6"),
-      ]);
-      renderSummary(summary);
-      renderRecent(expenses.gastos);
-      renderAgenda(agenda.eventos);
+    function showPinOverlay(errorMsg = "") {
+      document.getElementById("pinError").textContent = errorMsg;
+      document.getElementById("pinOverlay").classList.add("open");
+      document.getElementById("chooserOverlay").classList.remove("open");
+      document.getElementById("bottomNav").classList.add("hidden");
     }
 
-    async function init() {
-      const status = await fetch("/api/status").then((r) => r.json());
-      statusPill.textContent = `${status.storage} · ${status.calendar} · ${status.llm}`;
-      if (status.pin_required) {
-        pinBtn.style.display = "inline-block";
-        if (!getToken()) {
-          pinOverlay.classList.add("open");
-          return;
-        }
+    function logoutPin() {
+      localStorage.removeItem(TOKEN_KEY);
+      showPinOverlay("");
+    }
+
+    function formatPreviewLine(summary) {
+      if (!summary) return "S/ 0.00";
+      const b = summary.estado_presupuesto;
+      if (b) {
+        return b.restante >= 0
+          ? `Quedan ${formatMoney(b.restante, b.moneda)}`
+          : `Excedido ${formatMoney(Math.abs(b.restante), b.moneda)}`;
       }
+      const spent = (summary.totales_por_moneda && summary.totales_por_moneda.PEN) || 0;
+      return `Gastado ${formatMoney(spent, "PEN")}`;
+    }
+
+    async function openAccountChooser() {
+      if (state.role !== "owner") return;
+      document.getElementById("chooserOverlay").classList.add("open");
       try {
-        await refreshData();
+        const me = await apiFetch("/api/auth/me");
+        document.getElementById("chooserPersonalVal").textContent = formatPreviewLine(me.previews.personal);
+        document.getElementById("chooserParejaVal").textContent = formatPreviewLine(me.previews.pareja);
+      } catch (_) {}
+    }
+
+    function applyAccountChrome() {
+      document.body.classList.toggle("theme-pareja", state.account === "pareja");
+      const showCalendar = state.role === "owner" && state.account === "personal";
+      const showAccounts = state.role === "owner";
+      document.getElementById("nav-calendar").classList.toggle("hidden", !showCalendar);
+      document.getElementById("nav-accounts").classList.toggle("hidden", !showAccounts);
+      document.getElementById("bottomNav").classList.remove("hidden");
+    }
+
+    async function enterAccount(acc) {
+      state.account = state.role === "partner" ? "pareja" : acc;
+      state.selectedWeek = null;
+      state.selectedCat = null;
+      state.lastReply = null;
+      document.getElementById("chooserOverlay").classList.remove("open");
+      applyAccountChrome();
+      await switchTab("home");
+    }
+
+    async function switchTab(tab) {
+      if (tab === "calendar" && !(state.role === "owner" && state.account === "personal")) {
+        tab = "home";
+      }
+      state.tab = tab;
+      ["home", "calendar", "insights"].forEach((t) => {
+        const btn = document.getElementById("nav-" + t);
+        if (btn) btn.classList.toggle("active", t === tab);
+      });
+      renderScreen();
+      await loadTabData(tab);
+    }
+
+    async function loadTabData(tab) {
+      try {
+        if (tab === "home") {
+          state.summary = await apiFetch(`/api/summary?cuenta=${state.account}`);
+        } else if (tab === "calendar") {
+          const data = await apiFetch(`/api/agenda?fecha_desde=${todayIso()}&limite=25`);
+          state.agenda = data.eventos || [];
+        } else if (tab === "insights") {
+          state.insights = await apiFetch(`/api/insights?cuenta=${state.account}&mes=${state.selectedMonth}`);
+        }
+        renderScreen();
       } catch (err) {
         console.warn(err);
       }
     }
 
-    async function sendPrompt(text) {
-      const clean = text.trim();
-      if (!clean) return;
-      appendMessage(clean, "user");
-      msgInput.value = "";
-      sendBtn.disabled = true;
+    function renderScreen() {
+      const root = document.getElementById("screenRoot");
+      if (state.tab === "home") {
+        root.innerHTML = renderHome();
+      } else if (state.tab === "calendar") {
+        root.innerHTML = renderCalendar();
+      } else if (state.tab === "insights") {
+        root.innerHTML = renderInsights();
+      }
+    }
+
+    function renderHome() {
+      const isPareja = state.account === "pareja";
+      const greeting = isPareja ? "Cuenta de Pareja 💑" : "Hola, Daniel 👋";
+      const subtitle = isPareja
+        ? "Fondo y gastos del plan conjunto"
+        : "Tu resumen financiero y agenda";
+
+      const s = state.summary;
+      const b = s && s.estado_presupuesto;
+      const spent = b ? b.gastado : ((s && s.totales_por_moneda && s.totales_por_moneda.PEN) || 0);
+      const currency = b ? b.moneda : "PEN";
+      const fund = b ? b.presupuesto : 0;
+      const rem = b ? b.restante : 0;
+      const pct = b ? Math.min(100, Math.round(b.porcentaje_usado)) : 0;
+      const barColor = !b ? "var(--accent)" : (b.porcentaje_usado >= 100 ? "var(--danger)" : (b.porcentaje_usado >= 80 ? "var(--warn)" : "var(--accent)"));
+      const dailyGoal = b && rem > 0 ? rem / daysLeftInMonth() : 0;
+
+      const placeholder = isPareja
+        ? 'Ej: "40 h", "30 soles comida" o "aporte 200"...'
+        : 'Ej: "40 h", "ingreso 200" o "salida el 29 de 4 a 10pm"...';
+
+      return `
+        <div class="row-between">
+          <div>
+            <h1 class="title">${greeting}</h1>
+            <div class="sub">${subtitle}</div>
+          </div>
+          <div class="row-center">
+            ${state.role === "owner" ? `
+              <button class="pill-btn" onclick="openAccountChooser()">
+                <span>${isPareja ? "💑 Pareja" : "👤 Daniel"}</span><span>▾</span>
+              </button>
+            ` : `
+              <span class="pill-btn">💑 Pareja</span>
+            `}
+            <button class="icon-circle" onclick="logoutPin()" title="Cambiar PIN">🔒</button>
+          </div>
+        </div>
+
+        <section class="card">
+          <div class="row-between" style="margin-bottom:12px;">
+            <span style="font-size:0.82rem; font-weight:700; color:var(--muted);">Resumen de este mes</span>
+            <button class="pill-btn" onclick="promptBudget()">
+              ${b ? `Fondo ${formatMoney(fund, currency)}` : "Definir tope"}
+            </button>
+          </div>
+
+          <div class="row-between" style="align-items:flex-end;">
+            <div>
+              <div class="money-big">${formatMoney(spent, currency)}</div>
+              <div class="micro">gastado</div>
+            </div>
+            <div>
+              ${b ? `
+                <div class="money-rem ${rem < 0 ? "over" : ""}">${formatMoney(rem, currency)}</div>
+                <div class="micro" style="text-align:right;">${rem >= 0 ? "restante de tu presupuesto" : "excedido del presupuesto"}</div>
+              ` : `
+                <div class="micro" style="text-align:right;">Define un presupuesto o suma<br/>un ingreso para ver tu saldo</div>
+              `}
+            </div>
+          </div>
+
+          ${b ? `
+            <div class="progress-wrap">
+              <div class="progress-track">
+                <div class="progress-fill" style="width:${pct}%; background:${barColor};"></div>
+              </div>
+              <span class="pct-label">${Math.round(b.porcentaje_usado)}%</span>
+            </div>
+            <div class="goal-box">
+              <span style="color:var(--muted);">🎯 Meta diaria sugerida</span>
+              <strong>${rem > 0 ? `Menos de ${formatMoney(dailyGoal, currency)} / día` : "Ajusta tus gastos este mes"}</strong>
+            </div>
+          ` : ""}
+        </section>
+
+        <form class="quick-form" onsubmit="submitQuickChat(event)">
+          <span class="spark-badge">✦</span>
+          <input id="quickInput" type="text" placeholder="${escapeHtml(placeholder)}" autocomplete="off" ${state.busy ? "disabled" : ""} />
+          <button type="submit" ${state.busy ? "disabled" : ""}>${state.busy ? "..." : "Ir"}</button>
+        </form>
+
+        <div class="account-hint">
+          Lo que escribas aquí se guarda en <strong>${isPareja ? "Cuenta de Pareja" : "Personal (Daniel)"}</strong>
+        </div>
+
+        ${state.lastReply ? `
+          <div class="reply-card ${state.lastReplyError ? "error" : ""}">
+            <div>${escapeHtml(state.lastReply)}</div>
+            ${state.lastReplyNeedsChoice ? `
+              <div class="reply-actions">
+                <button class="chip-choice" onclick="sendQuickText('gasto')">💸 Es un gasto</button>
+                <button class="chip-choice" onclick="sendQuickText('plan')">📅 Es un plan</button>
+              </div>
+            ` : ""}
+          </div>
+        ` : ""}
+      `;
+    }
+
+    function renderCalendar() {
+      const startIso = addDaysIso(todayIso(), state.calWeekOffset * 7);
+      const stripDays = [];
+      for (let i = 0; i < 7; i++) {
+        const iso = addDaysIso(startIso, i);
+        const [y, m, d] = iso.split("-").map(Number);
+        const dt = new Date(y, m - 1, d);
+        const hasEv = state.agenda.some((ev) => ev.fecha === iso);
+        stripDays.push({ iso, lbl: WEEKDAYS_SHORT[dt.getDay()], num: d, hasEv });
+      }
+
+      const [selY, selM, selD] = state.selectedCalDate.split("-").map(Number);
+      const headerMonth = `${MONTH_NAMES[(selM || 1) - 1]} ${selY}`;
+      const dayEvents = state.agenda.filter((ev) => ev.fecha === state.selectedCalDate);
+
+      return `
+        <div class="row-between">
+          <div>
+            <h2 class="section-title">📅 ${headerMonth}</h2>
+            <div class="sub">Google Calendar sincronizado</div>
+          </div>
+          <div class="row-center">
+            <button class="month-nav" onclick="shiftCalWeek(-1)">‹</button>
+            <button class="month-nav" onclick="shiftCalWeek(1)">›</button>
+            <button class="pill-btn" onclick="openAddModal('plan')">+ Plan</button>
+          </div>
+        </div>
+
+        <div class="week-strip">
+          ${stripDays.map((d) => `
+            <button class="day-btn ${d.iso === state.selectedCalDate ? "active" : ""} ${d.hasEv ? "has-ev" : ""}" onclick="selectCalDay('${d.iso}')">
+              <span class="dl">${d.lbl}</span>
+              <span class="dn">${d.num}</span>
+              <span class="dot"></span>
+            </button>
+          `).join("")}
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div style="font-size:0.78rem; font-weight:700; color:var(--muted);">Agenda del ${selD} de ${MONTH_NAMES[(selM || 1) - 1]}</div>
+          ${dayEvents.length ? dayEvents.map((ev, idx) => `
+            <div class="ev-row">
+              <div class="ev-time">${ev.hora || "Día"}</div>
+              <div class="ev-card ${idx % 3 === 1 ? "alt" : idx % 3 === 2 ? "green" : ""}">
+                <div>
+                  <div style="font-weight:800; font-size:0.88rem;">${escapeHtml(ev.titulo)}</div>
+                  <div class="micro">${escapeHtml(ev.categoria || "Evento")} · Google Calendar</div>
+                </div>
+                <button class="del-btn" onclick="deleteEvent('${escapeHtml(ev.id)}')" title="Eliminar">🗑️</button>
+              </div>
+            </div>
+          `).join("") : `
+            <div class="card" style="text-align:center; color:var(--muted); font-size:0.84rem;">
+              No tienes planes agendados este día.
+            </div>
+          `}
+        </div>
+
+        <div class="card" style="display:flex; flex-direction:column; gap:4px;">
+          <div style="font-size:0.82rem; font-weight:800; margin-bottom:6px;">Todos los próximos eventos</div>
+          ${state.agenda.length ? state.agenda.map((ev) => `
+            <div class="tx-item">
+              <div onclick="selectCalDay('${ev.fecha}')" style="cursor:pointer; flex:1;">
+                <div class="tx-title">${escapeHtml(ev.titulo)}</div>
+                <div class="tx-meta">${ev.fecha}${ev.hora ? " · " + ev.hora : " · Todo el día"} · ${escapeHtml(ev.categoria || "General")}</div>
+              </div>
+              <button class="del-btn" onclick="deleteEvent('${escapeHtml(ev.id)}')" title="Eliminar">🗑️</button>
+            </div>
+          `).join("") : `<div class="sub">No hay próximos eventos en tu calendario.</div>`}
+        </div>
+      `;
+    }
+
+    function renderInsights() {
+      const isPareja = state.account === "pareja";
+      const ins = state.insights;
+      const curMonthIso = todayIso().slice(0, 7);
+      const canGoNext = state.selectedMonth < curMonthIso;
+
+      if (!ins) {
+        return `<div class="card" style="text-align:center; color:var(--muted);">Cargando insights...</div>`;
+      }
+
+      const b = ins.estado_presupuesto;
+      const spent = ins.gastado || 0;
+      const income = ins.ingresos || 0;
+      const fund = b ? b.presupuesto : income;
+      const rem = b ? b.restante : (fund - spent);
+
+      const semanas = ins.semanas || [
+        { semana: 1, total: 0 }, { semana: 2, total: 0 },
+        { semana: 3, total: 0 }, { semana: 4, total: 0 },
+      ];
+      const maxWeek = Math.max(10, ...semanas.map((x) => x.total));
+      const categorias = ins.categorias || [];
+
+      let offset = 0;
+      const donutCircles = categorias.map((c, idx) => {
+        const pct = Number(c.porcentaje || 0);
+        const col = CAT_COLORS[idx % CAT_COLORS.length];
+        const svg = `<circle cx="18" cy="18" r="14" fill="none" stroke="${col}" stroke-width="5" stroke-dasharray="${pct} 100" stroke-dashoffset="${(-offset).toFixed(1)}"></circle>`;
+        offset += pct;
+        return svg;
+      }).join("");
+
+      let movimientos = ins.movimientos || [];
+      let histTitle = `Historial de ${formatMonthLabel(state.selectedMonth)}`;
+      if (state.selectedWeek !== null) {
+        movimientos = movimientos.filter((m) => m.tipo === "gasto" && weekOfMonth(m.fecha) === state.selectedWeek);
+        histTitle = `Gastos de la Semana ${state.selectedWeek}`;
+      } else if (state.selectedCat !== null) {
+        movimientos = movimientos.filter((m) => m.tipo === "gasto" && m.categoria === state.selectedCat);
+        histTitle = `Gastos en ${state.selectedCat}`;
+      }
+
+      return `
+        <div class="row-between">
+          <h2 class="section-title">📊 Tus insights</h2>
+          ${state.role === "owner" ? `
+            <button class="pill-btn" onclick="openAccountChooser()">
+              ${isPareja ? "💑 Pareja" : "👤 Daniel"} ▾
+            </button>
+          ` : `<span class="pill-btn">💑 Pareja</span>`}
+        </div>
+
+        <!-- Selector de mes -->
+        <div class="month-bar">
+          <button class="month-nav" onclick="changeInsightsMonth(-1)">‹</button>
+          <strong style="font-size:0.9rem;">${formatMonthLabel(state.selectedMonth)}</strong>
+          <button class="month-nav" onclick="changeInsightsMonth(1)" ${canGoNext ? "" : "disabled"}>›</button>
+        </div>
+
+        <!-- KPIs -->
+        <div class="kpi-grid">
+          <div class="kpi-box">
+            <div class="micro">Gastado</div>
+            <div class="kpi-val">${formatMoney(spent)}</div>
+          </div>
+          <div class="kpi-box">
+            <div class="micro">${b ? "Fondo" : "Ingresos"}</div>
+            <div class="kpi-val">${formatMoney(fund)}</div>
+          </div>
+          <div class="kpi-box">
+            <div class="micro">Restante</div>
+            <div class="kpi-val" style="color:${rem >= 0 ? "var(--emerald)" : "var(--danger)"};">${formatMoney(rem)}</div>
+          </div>
+        </div>
+
+        <!-- 1. GASTO SEMANAL (CLICKABLE) -->
+        <section class="card">
+          <div class="row-between">
+            <span style="font-size:0.84rem; font-weight:800;">Gasto semanal <span style="font-weight:500; color:var(--muted);">(toca una barra)</span></span>
+            ${state.selectedWeek !== null ? `<button class="pill-btn" onclick="clearInsightFilters()">Ver mes</button>` : ""}
+          </div>
+          <div class="bars-grid">
+            ${semanas.map((s) => {
+              const h = s.total > 0 ? Math.max(14, Math.round((s.total / maxWeek) * 80)) : 6;
+              const isSel = state.selectedWeek === s.semana;
+              return `
+                <button class="bar-col ${isSel ? "selected" : ""} ${s.total === 0 ? "empty" : ""}" onclick="toggleWeekFilter(${s.semana})">
+                  <span class="bar-val">S/${Math.round(s.total)}</span>
+                  <div class="bar-rect" style="height:${h}px;"></div>
+                  <span class="bar-lbl">Sem ${s.semana}</span>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        </section>
+
+        <!-- 2. CATEGORÍAS PRINCIPALES (JUSTO DEBAJO DE GASTO SEMANAL) -->
+        <section class="card">
+          <div class="row-between" style="margin-bottom:10px;">
+            <span style="font-size:0.84rem; font-weight:800;">Categorías principales</span>
+            ${state.selectedCat !== null ? `<button class="pill-btn" onclick="clearInsightFilters()">Quitar filtro</button>` : ""}
+          </div>
+          ${categorias.length ? `
+            <div class="donut-wrap">
+              <svg viewBox="0 0 36 36" style="width:74px; height:74px; flex-shrink:0; transform:rotate(-90deg);">
+                <circle cx="18" cy="18" r="14" fill="none" stroke="#F1F3F9" stroke-width="5"></circle>
+                ${donutCircles}
+              </svg>
+              <div class="cat-list">
+                ${categorias.map((c, idx) => `
+                  <button class="cat-btn ${state.selectedCat === c.categoria ? "selected" : ""}" onclick="toggleCatFilter('${escapeHtml(c.categoria)}')">
+                    <span><span class="cat-dot" style="background:${CAT_COLORS[idx % CAT_COLORS.length]};"></span>${escapeHtml(c.categoria)}</span>
+                    <span>${formatMoney(c.total)} · <strong>${Math.round(c.porcentaje)}%</strong></span>
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+          ` : `<div class="sub">Aún no hay gastos registrados en este mes.</div>`}
+        </section>
+
+        <!-- 3. HISTORIAL DE MOVIMIENTOS DEL MES (DEBAJO DE CATEGORÍAS) -->
+        <section class="card">
+          <div class="row-between" style="margin-bottom:6px;">
+            <span style="font-size:0.84rem; font-weight:800;">${histTitle}</span>
+            <span class="micro">${movimientos.length} reg.</span>
+          </div>
+          ${movimientos.length ? movimientos.map((m) => `
+            <div class="tx-item">
+              <div style="min-width:0; flex:1;">
+                <div class="tx-title">${escapeHtml(m.descripcion)}</div>
+                <div class="tx-meta">${m.fecha} · ${escapeHtml(m.categoria)}${m.tipo === "ingreso" ? " · Ingreso" : ""}</div>
+              </div>
+              <div class="row-center">
+                <span class="tx-amt ${m.tipo === "ingreso" ? "income" : ""}">
+                  ${m.tipo === "ingreso" ? "+" : "-"} ${formatMoney(m.monto, m.moneda)}
+                </span>
+                <button class="del-btn" onclick="deleteRecord('${escapeHtml(m.id)}')" title="Eliminar">🗑️</button>
+              </div>
+            </div>
+          `).join("") : `<div class="sub" style="padding:8px 0;">No hay movimientos para esta selección.</div>`}
+        </section>
+      `;
+    }
+
+    /* Acciones de Home */
+    async function submitQuickChat(e) {
+      e.preventDefault();
+      const input = document.getElementById("quickInput");
+      const text = (input.value || "").trim();
+      if (!text) return;
+      input.value = "";
+      await sendQuickText(text);
+    }
+
+    async function sendQuickText(text) {
+      state.busy = true;
+      state.lastReplyError = false;
+      state.lastReplyNeedsChoice = false;
+      renderScreen();
       try {
         const data = await apiFetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: clean }),
+          body: JSON.stringify({ message: text, cuenta: state.account }),
         });
-        appendMessage(data.reply, "agent");
-        renderSummary(data.summary);
-        renderRecent(data.recent);
-        renderAgenda(data.agenda);
+        state.summary = data.summary;
+        if (data.agenda && data.agenda.length) state.agenda = data.agenda;
+        state.lastReply = data.reply;
+        state.lastReplyNeedsChoice = String(data.reply || "").toLowerCase().includes("gasto") &&
+          String(data.reply || "").toLowerCase().includes("plan") &&
+          String(data.reply || "").includes("?");
       } catch (err) {
-        appendMessage(err.message, "agent", true);
+        state.lastReply = err.message;
+        state.lastReplyError = true;
       } finally {
-        sendBtn.disabled = false;
-        msgInput.focus();
+        state.busy = false;
+        renderScreen();
       }
     }
 
-    composer.addEventListener("submit", (e) => {
-      e.preventDefault();
-      sendPrompt(msgInput.value);
-    });
-
-    document.querySelectorAll(".quick-btn").forEach((btn) => {
-      btn.addEventListener("click", () => sendPrompt(btn.dataset.prompt));
-    });
-
-    budgetBtn.addEventListener("click", () => {
-      const amount = window.prompt("¿Cuál es tu presupuesto para este mes en soles (PEN)?", "800");
-      if (amount && amount.trim()) {
-        sendPrompt(`mi presupuesto es ${amount.trim()} soles`);
-      }
-    });
-
-    pinBtn.addEventListener("click", () => pinOverlay.classList.add("open"));
-    pinForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      setToken(pinInput.value.trim());
-      pinInput.value = "";
-      pinOverlay.classList.remove("open");
+    async function promptBudget() {
+      const label = state.account === "pareja" ? "Cuenta de Pareja" : "Personal (Daniel)";
+      const raw = window.prompt(`Define el presupuesto mensual en soles (PEN) para ${label}:`, "800");
+      if (!raw || !raw.trim()) return;
+      const amt = parseFloat(raw.replace(",", "."));
+      if (!amt || amt <= 0) return;
       try {
-        await refreshData();
+        const res = await apiFetch("/api/budget", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ monto: amt, moneda: "PEN", cuenta: state.account }),
+        });
+        state.summary = res.summary;
+        state.lastReply = `✅ Presupuesto de ${label} actualizado a ${formatMoney(amt)}.`;
+        state.lastReplyError = false;
+        renderScreen();
       } catch (err) {
-        appendMessage(err.message, "agent", true);
+        alert(err.message);
+      }
+    }
+
+    /* Acciones de Calendario */
+    function selectCalDay(iso) {
+      state.selectedCalDate = iso;
+      renderScreen();
+    }
+
+    function shiftCalWeek(delta) {
+      state.calWeekOffset += delta;
+      state.selectedCalDate = addDaysIso(todayIso(), state.calWeekOffset * 7);
+      renderScreen();
+    }
+
+    async function deleteEvent(eventId) {
+      if (!window.confirm("¿Eliminar este evento de tu Google Calendar?")) return;
+      try {
+        const res = await apiFetch(`/api/events/${encodeURIComponent(eventId)}`, { method: "DELETE" });
+        state.agenda = res.eventos || [];
+        renderScreen();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    /* Acciones de Insights */
+    async function changeInsightsMonth(delta) {
+      const next = shiftMonthKey(state.selectedMonth, delta);
+      if (next > todayIso().slice(0, 7)) return;
+      state.selectedMonth = next;
+      state.selectedWeek = null;
+      state.selectedCat = null;
+      await loadTabData("insights");
+    }
+
+    function toggleWeekFilter(w) {
+      state.selectedCat = null;
+      state.selectedWeek = state.selectedWeek === w ? null : w;
+      renderScreen();
+    }
+
+    function toggleCatFilter(cat) {
+      state.selectedWeek = null;
+      state.selectedCat = state.selectedCat === cat ? null : cat;
+      renderScreen();
+    }
+
+    function clearInsightFilters() {
+      state.selectedWeek = null;
+      state.selectedCat = null;
+      renderScreen();
+    }
+
+    async function deleteRecord(id) {
+      if (!window.confirm("¿Eliminar este movimiento de tu Google Sheet?")) return;
+      try {
+        await apiFetch(`/api/records/${encodeURIComponent(id)}?cuenta=${state.account}`, { method: "DELETE" });
+        await loadTabData("insights");
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    /* Modal "+" */
+    function openAddModal(mode) {
+      const allowPlan = state.role === "owner" && state.account === "personal";
+      if (mode === "plan" && !allowPlan) mode = "expense";
+      document.getElementById("tab-plan").classList.toggle("hidden", !allowPlan);
+
+      ["expense", "income", "plan"].forEach((m) => {
+        document.getElementById("tab-" + m).classList.toggle("active", m === mode);
+      });
+
+      const title = document.getElementById("addTitle");
+      const body = document.getElementById("addBody");
+      const accName = state.account === "pareja" ? "Pareja" : "Daniel";
+
+      if (mode === "expense") {
+        title.textContent = `Agregar gasto · ${accName}`;
+        const cats = [
+          { name: "Alimentación", label: "Comida", icon: "🍽️" },
+          { name: "Transporte", label: "Transporte", icon: "🚕" },
+          { name: "Alojamiento", label: "Hostal", icon: "🏨" },
+          { name: "Servicios", label: "Servicios", icon: "⚡" },
+          { name: "Ocio", label: "Salidas", icon: "🎉" },
+          { name: "Otros", label: "Otros", icon: "✨" },
+        ];
+        body.innerHTML = `
+          <div class="amount-hero">
+            <div class="micro" style="color:var(--accent); font-weight:700;">Monto en soles (PEN)</div>
+            <input id="mAmount" type="number" step="0.10" inputmode="decimal" placeholder="0.00" autofocus />
+          </div>
+          <div>
+            <span class="field-lbl">Categoría</span>
+            <div class="cat-grid">
+              ${cats.map((c) => `
+                <button type="button" class="cat-tile ${state.formCategory === c.name ? "selected" : ""}" onclick="state.formCategory='${c.name}';openAddModal('expense')">
+                  <span style="font-size:1.35rem;">${c.icon}</span>
+                  <span>${c.label}</span>
+                </button>
+              `).join("")}
+            </div>
+          </div>
+          <div>
+            <span class="field-lbl">Descripción (opcional)</span>
+            <input id="mDesc" class="field-input" type="text" placeholder="Ej: Almuerzo, Hostal..." />
+          </div>
+          <div>
+            <span class="field-lbl">Fecha</span>
+            <input id="mDate" class="field-input" type="date" value="${todayIso()}" />
+          </div>
+          <button id="mSaveBtn" class="primary-btn" onclick="submitDirectRecord('gasto')">Guardar gasto en ${accName}</button>
+        `;
+      }
+
+      if (mode === "income") {
+        title.textContent = `Registrar ingreso · ${accName}`;
+        body.innerHTML = `
+          <div class="amount-hero" style="background:var(--emerald-soft);">
+            <div class="micro" style="color:var(--emerald); font-weight:700;">Monto de ingreso / aporte (PEN)</div>
+            <input id="mAmount" type="number" step="0.50" inputmode="decimal" placeholder="0.00" autofocus />
+          </div>
+          <div>
+            <span class="field-lbl">Descripción</span>
+            <input id="mDesc" class="field-input" type="text" placeholder="${state.account === "pareja" ? "Ej: Aporte Daniel, Aporte Silvia..." : "Ej: Sueldo, Bono, Ahorro..."}" />
+          </div>
+          <div>
+            <span class="field-lbl">Fecha</span>
+            <input id="mDate" class="field-input" type="date" value="${todayIso()}" />
+          </div>
+          <button id="mSaveBtn" class="primary-btn emerald" onclick="submitDirectRecord('ingreso')">Sumar ingreso a ${accName}</button>
+        `;
+      }
+
+      if (mode === "plan") {
+        title.textContent = "Agendar en Google Calendar";
+        body.innerHTML = `
+          <div>
+            <span class="field-lbl">Título del plan o examen</span>
+            <input id="evTitle" class="field-input" type="text" placeholder="Ej: Examen de Cálculo, Salida con Silvia..." />
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div>
+              <span class="field-lbl">Fecha</span>
+              <input id="evDate" class="field-input" type="date" value="${todayIso()}" />
+            </div>
+            <div>
+              <span class="field-lbl">Categoría</span>
+              <select id="evCat" class="field-input">
+                <option value="Personal">Personal</option>
+                <option value="Examen">Examen</option>
+                <option value="Estudio">Estudio</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div>
+              <span class="field-lbl">Hora inicio (opcional)</span>
+              <input id="evStart" class="field-input" type="time" />
+            </div>
+            <div>
+              <span class="field-lbl">Hora fin (opcional)</span>
+              <input id="evEnd" class="field-input" type="time" />
+            </div>
+          </div>
+          <button id="evSaveBtn" class="primary-btn" onclick="submitDirectEvent()">Guardar en Google Calendar</button>
+        `;
+      }
+
+      document.getElementById("addOverlay").classList.add("open");
+    }
+
+    function closeAddModal() {
+      document.getElementById("addOverlay").classList.remove("open");
+    }
+
+    async function submitDirectRecord(tipo) {
+      const btn = document.getElementById("mSaveBtn");
+      const monto = parseFloat((document.getElementById("mAmount").value || "0").replace(",", "."));
+      if (!monto || monto <= 0) {
+        alert("Ingresa un monto mayor a 0.");
+        return;
+      }
+      const descripcion = (document.getElementById("mDesc").value || "").trim();
+      const fecha = document.getElementById("mDate").value || todayIso();
+      btn.disabled = true;
+      btn.textContent = "Guardando...";
+      try {
+        const res = await apiFetch("/api/records", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            monto,
+            descripcion: descripcion || (tipo === "ingreso" ? "Ingreso" : state.formCategory),
+            categoria: tipo === "ingreso" ? "Ingreso" : state.formCategory,
+            moneda: "PEN",
+            fecha,
+            tipo,
+            cuenta: state.account,
+          }),
+        });
+        state.summary = res.summary;
+        state.lastReply = tipo === "ingreso"
+          ? `✅ Ingreso +${formatMoney(monto)} guardado en ${state.account === "pareja" ? "Cuenta de Pareja" : "Personal (Daniel)"}.`
+          : `✅ Gasto ${formatMoney(monto)} (${res.record.descripcion}) guardado en ${state.account === "pareja" ? "Cuenta de Pareja" : "Personal (Daniel)"}.`;
+        state.lastReplyError = false;
+        closeAddModal();
+        await loadTabData(state.tab);
+      } catch (err) {
+        alert(err.message);
+        btn.disabled = false;
+        btn.textContent = "Reintentar";
+      }
+    }
+
+    async function submitDirectEvent() {
+      const btn = document.getElementById("evSaveBtn");
+      const titulo = (document.getElementById("evTitle").value || "").trim();
+      const fecha = document.getElementById("evDate").value || todayIso();
+      const categoria = document.getElementById("evCat").value || "Personal";
+      const start = document.getElementById("evStart").value || "";
+      const end = document.getElementById("evEnd").value || "";
+      if (!titulo) {
+        alert("Escribe el título del plan o examen.");
+        return;
+      }
+      let dur = 60;
+      if (start && end) {
+        const [sh, sm] = start.split(":").map(Number);
+        const [eh, em] = end.split(":").map(Number);
+        const diff = (eh * 60 + em) - (sh * 60 + sm);
+        if (diff >= 15) dur = diff;
+      }
+      btn.disabled = true;
+      btn.textContent = "Guardando...";
+      try {
+        const res = await apiFetch("/api/events", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            titulo,
+            fecha,
+            hora: start || null,
+            duracion_minutos: dur,
+            categoria,
+          }),
+        });
+        state.agenda = res.eventos || [];
+        state.lastReply = `📅 Agendado: ${titulo} (${fecha}${start ? " · " + start : ""}).`;
+        state.lastReplyError = false;
+        closeAddModal();
+        await loadTabData(state.tab);
+      } catch (err) {
+        alert(err.message);
+        btn.disabled = false;
+        btn.textContent = "Guardar en Google Calendar";
+      }
+    }
+
+    /* Inicialización */
+    async function bootstrapSession() {
+      const me = await apiFetch("/api/auth/me");
+      document.getElementById("pinOverlay").classList.remove("open");
+      state.role = me.role;
+      state.allowedAccounts = me.allowed_accounts || ["personal", "pareja"];
+      state.calendarEnabled = Boolean(me.calendar_enabled);
+
+      if (state.role === "partner") {
+        await enterAccount("pareja");
+      } else {
+        document.getElementById("chooserPersonalVal").textContent = formatPreviewLine(me.previews.personal);
+        document.getElementById("chooserParejaVal").textContent = formatPreviewLine(me.previews.pareja);
+        document.getElementById("chooserOverlay").classList.add("open");
+      }
+    }
+
+    async function initApp() {
+      const status = await fetch("/api/status").then((r) => r.json());
+      if (status.pin_required && !getToken()) {
+        showPinOverlay("");
+        return;
+      }
+      try {
+        await bootstrapSession();
+      } catch (_) {}
+    }
+
+    document.getElementById("pinForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const val = document.getElementById("pinInput").value.trim();
+      if (!val) return;
+      setToken(val);
+      document.getElementById("pinInput").value = "";
+      try {
+        await bootstrapSession();
+      } catch (err) {
+        document.getElementById("pinError").textContent = "PIN incorrecto.";
       }
     });
 
-    init();
+    initApp();
   </script>
 </body>
 </html>

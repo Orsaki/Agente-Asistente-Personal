@@ -194,6 +194,12 @@ class RuleBasedMockLLM:
             if budget_set is not None:
                 return {"type": "tool_call", "name": "definir_presupuesto", "arguments": budget_set}
 
+        # Registro de ingresos / aportes
+        if "registrar_ingreso" in tools:
+            parsed_income = self._parse_income_message(user_text, lower)
+            if parsed_income is not None:
+                return {"type": "tool_call", "name": "registrar_ingreso", "arguments": parsed_income}
+
         if "consultar_presupuesto" in tools and any(
             p in lower for p in ("cuanto me queda", "cuánto me queda", "saldo", "mi presupuesto", "presupuesto actual")
         ):
@@ -514,6 +520,49 @@ class RuleBasedMockLLM:
         amount = float(match.group(1).replace(",", "."))
         return {"monto": amount, "moneda": self._detect_currency(lower)}
 
+    def _parse_income_message(self, text: str, lower: str) -> dict[str, Any] | None:
+        income_triggers = (
+            "ingreso",
+            "ingrese",
+            "ingresé",
+            "aporte",
+            "aporte de",
+            "aportamos",
+            "deposito",
+            "depósito",
+            "deposite",
+            "deposité",
+            "puse al fondo",
+            "pusimos",
+            "recibi",
+            "recibí",
+            "me pagaron",
+            "sueldo",
+        )
+        if not any(t in lower for t in income_triggers):
+            return None
+        income_date, text_without_date = self._extract_past_expense_date(text)
+        match = re.search(r"(\d+(?:[.,]\d+)?)", text_without_date)
+        if not match:
+            return None
+        amount = float(match.group(1).replace(",", "."))
+        currency = self._detect_currency(lower)
+        cleaned = text_without_date.replace(match.group(0), " ", 1)
+        cleaned = re.sub(
+            r"\b(soles|sol|pen|dolares|dólares|usd|euros|eur)\b|s/|\$",
+            " ",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" .,!?-")
+        desc = cleaned[0].upper() + cleaned[1:] if cleaned else "Ingreso"
+        return {
+            "monto": amount,
+            "descripcion": desc,
+            "moneda": currency,
+            "fecha": income_date,
+        }
+
     def _parse_calendar_event(
         self, text: str, lower: str, force: bool = False
     ) -> dict[str, Any] | None:
@@ -693,6 +742,16 @@ class RuleBasedMockLLM:
                 f"Anotado: {_format_money(g['monto'], g['moneda'])} en "
                 f"{g['categoria']} ({g['descripcion']}) [{g['fecha']}].\n"
                 f"Total acumulado: {total_str}."
+            )
+            return f"{base}\n{budget_line}" if budget_line else base
+
+        if name == "registrar_ingreso":
+            inc = result["ingreso_registrado"]
+            resumen = result["resumen_actual"]
+            budget_line = _format_budget_line(resumen.get("estado_presupuesto"))
+            base = (
+                f"Ingreso sumado: +{_format_money(inc['monto'], inc['moneda'])} "
+                f"({inc['descripcion']}) [{inc['fecha']}]."
             )
             return f"{base}\n{budget_line}" if budget_line else base
 

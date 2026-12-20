@@ -1,7 +1,8 @@
-"""Herramientas locales del agente controlador de gastos.
+"""Herramientas locales del asistente financiero (gastos, ingresos y presupuestos).
 
-Guarda los registros en un archivo CSV local con la misma estructura tabular
-que luego usará Google Sheets en Google Drive.
+Soporta múltiples cuentas (``personal`` y ``pareja``) y movimientos de tipo
+``gasto`` o ``ingreso``, manteniendo compatibilidad total con archivos/hojas
+antiguas de 6 columnas.
 """
 
 from __future__ import annotations
@@ -14,13 +15,58 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 
-CSV_HEADERS = ["id", "fecha", "descripcion", "categoria", "monto", "moneda"]
+CSV_HEADERS = [
+    "id",
+    "fecha",
+    "descripcion",
+    "categoria",
+    "monto",
+    "moneda",
+    "tipo",
+    "cuenta",
+]
+VALID_ACCOUNTS = ("personal", "pareja")
+VALID_TYPES = ("gasto", "ingreso")
 
 DEFAULT_STORAGE_PATH = Path(__file__).resolve().parent / "gastos.csv"
 
 
+def normalize_account(cuenta: str | None) -> str:
+    val = (cuenta or "personal").strip().lower()
+    if val in ("pareja", "conjunta", "conjunto", "novia", "compartida"):
+        return "pareja"
+    return "personal"
+
+
+def normalize_record_type(tipo: str | None) -> str:
+    val = (tipo or "gasto").strip().lower()
+    return "ingreso" if val in ("ingreso", "aporte", "deposito", "depósito") else "gasto"
+
+
+def normalize_row(raw: dict[str, Any]) -> dict[str, str]:
+    """Normaliza una fila leída desde CSV o Google Sheets (compatible con 6 u 8 columnas)."""
+    raw_amount = str(raw.get("monto", "0")).replace(",", ".").strip()
+    try:
+        monto_str = f"{float(raw_amount):.2f}"
+    except ValueError:
+        monto_str = "0.00"
+
+    return {
+        "id": str(raw.get("id", "")).strip(),
+        "fecha": str(raw.get("fecha", "")).strip(),
+        "descripcion": str(raw.get("descripcion", "")).strip() or "Sin descripción",
+        "categoria": str(raw.get("categoria", "")).strip() or "Otros",
+        "monto": monto_str,
+        "moneda": str(raw.get("moneda", "PEN")).strip().upper() or "PEN",
+        "tipo": normalize_record_type(str(raw.get("tipo", "gasto"))),
+        "cuenta": normalize_account(str(raw.get("cuenta", "personal"))),
+    }
+
+
 class ExpenseStorage(Protocol):
-    """Contrato común para cualquier repositorio de gastos (CSV, Google Sheets, etc.)."""
+    """Contrato común para cualquier repositorio financiero (CSV, Google Sheets, etc.)."""
+
+    def read_all(self) -> list[dict[str, str]]: ...
 
     def add_expense(
         self,
@@ -29,6 +75,8 @@ class ExpenseStorage(Protocol):
         categoria: str = "Otros",
         moneda: str = "PEN",
         fecha: str | None = None,
+        tipo: str = "gasto",
+        cuenta: str = "personal",
     ) -> dict[str, Any]: ...
 
     def query_expenses(
@@ -36,15 +84,29 @@ class ExpenseStorage(Protocol):
         categoria: str | None = None,
         fecha_desde: str | None = None,
         limite: int = 10,
+        cuenta: str | None = None,
+        tipo: str | None = "gasto",
+        mes: str | None = None,
     ) -> list[dict[str, str]]: ...
 
-    def summarize(self, categoria: str | None = None) -> dict[str, Any]: ...
+    def summarize(
+        self,
+        categoria: str | None = None,
+        cuenta: str | None = None,
+        mes: str | None = None,
+    ) -> dict[str, Any]: ...
 
-    def delete_last(self) -> dict[str, str] | None: ...
+    def delete_last(self, cuenta: str | None = None) -> dict[str, str] | None: ...
 
-    def set_budget(self, monto: float, moneda: str = "PEN") -> dict[str, Any]: ...
+    def delete_by_id(
+        self, record_id: str, cuenta: str | None = None
+    ) -> dict[str, str] | None: ...
 
-    def get_budget(self) -> dict[str, Any] | None: ...
+    def set_budget(
+        self, monto: float, moneda: str = "PEN", cuenta: str = "personal"
+    ) -> dict[str, Any]: ...
+
+    def get_budget(self, cuenta: str = "personal") -> dict[str, Any] | None: ...
 
 
 def build_expense_row(
@@ -54,19 +116,29 @@ def build_expense_row(
     categoria: str = "Otros",
     moneda: str = "PEN",
     fecha: str | None = None,
+    tipo: str = "gasto",
+    cuenta: str = "personal",
 ) -> dict[str, str]:
-    """Construye una fila normalizada de gasto y asigna el siguiente ID."""
+    """Construye una fila normalizada de movimiento financiero y asigna el siguiente ID."""
     if float(monto) <= 0:
         raise ValueError("El monto debe ser mayor que cero.")
 
-    next_id = max((int(r["id"]) for r in rows if str(r.get("id", "")).isdigit()), default=0) + 1
+    norm_type = normalize_record_type(tipo)
+    norm_account = normalize_account(cuenta)
+    next_id = max(
+        (int(r["id"]) for r in rows if str(r.get("id", "")).isdigit()), default=0
+    ) + 1
+    default_cat = "Ingreso" if norm_type == "ingreso" else "Otros"
     return {
         "id": str(next_id),
         "fecha": (fecha or "").strip() or date.today().isoformat(),
-        "descripcion": descripcion.strip() or "Gasto sin descripción",
-        "categoria": categoria.strip() or "Otros",
+        "descripcion": descripcion.strip()
+        or ("Ingreso" if norm_type == "ingreso" else "Gasto sin descripción"),
+        "categoria": categoria.strip() or default_cat,
         "monto": f"{float(monto):.2f}",
         "moneda": moneda.upper().strip() or "PEN",
+        "tipo": norm_type,
+        "cuenta": norm_account,
     }
 
 
@@ -75,46 +147,73 @@ def filter_expenses(
     categoria: str | None = None,
     fecha_desde: str | None = None,
     limite: int = 10,
+    cuenta: str | None = None,
+    tipo: str | None = "gasto",
+    mes: str | None = None,
 ) -> list[dict[str, str]]:
-    """Filtra filas por categoría o fecha mínima y devuelve los últimos registros."""
-    filtered = rows
+    """Filtra movimientos por cuenta, tipo, mes, categoría o fecha mínima."""
+    filtered = [normalize_row(r) for r in rows]
+    if cuenta:
+        acc = normalize_account(cuenta)
+        filtered = [r for r in filtered if r["cuenta"] == acc]
+    if tipo and tipo != "todos":
+        t = normalize_record_type(tipo)
+        filtered = [r for r in filtered if r["tipo"] == t]
+    if mes:
+        month_prefix = mes.strip()[:7]
+        filtered = [r for r in filtered if r["fecha"].startswith(month_prefix)]
     if categoria:
         target = categoria.strip().lower()
-        filtered = [r for r in filtered if str(r.get("categoria", "")).lower() == target]
+        filtered = [r for r in filtered if r["categoria"].lower() == target]
     if fecha_desde:
-        filtered = [r for r in filtered if str(r.get("fecha", "")) >= fecha_desde]
-    return filtered[-max(1, limite) :]
+        filtered = [r for r in filtered if r["fecha"] >= fecha_desde]
+    return filtered[-max(1, int(limite)) :]
 
 
 def compute_budget_status(
     rows: list[dict[str, str]],
     budget: dict[str, Any] | None,
     target_month: str | None = None,
+    cuenta: str | None = None,
 ) -> dict[str, Any] | None:
-    """Calcula cuánto se ha gastado y cuánto queda del presupuesto en el mes actual."""
-    if not budget or float(budget.get("monto", 0)) <= 0:
+    """Calcula fondo disponible (presupuesto + ingresos), gastado y saldo restante del mes."""
+    norm_rows = [normalize_row(r) for r in rows]
+    if cuenta:
+        acc = normalize_account(cuenta)
+        norm_rows = [r for r in norm_rows if r["cuenta"] == acc]
+
+    month_prefix = (target_month or date.today().isoformat()[:7]).strip()[:7]
+    moneda = (
+        str(budget.get("moneda", "PEN")).upper().strip()
+        if budget
+        else "PEN"
+    ) or "PEN"
+    base_budget = round(float(budget.get("monto", 0)), 2) if budget else 0.0
+
+    month_rows = [
+        r for r in norm_rows if r["moneda"] == moneda and r["fecha"].startswith(month_prefix)
+    ]
+    income_month = round(
+        sum(float(r["monto"]) for r in month_rows if r["tipo"] == "ingreso"), 2
+    )
+    spent_month = round(
+        sum(float(r["monto"]) for r in month_rows if r["tipo"] == "gasto"), 2
+    )
+
+    effective_fund = round(base_budget + income_month, 2)
+    if effective_fund <= 0:
         return None
 
-    moneda = str(budget.get("moneda", "PEN")).upper().strip() or "PEN"
-    limit_amount = round(float(budget["monto"]), 2)
-    month_prefix = (target_month or date.today().isoformat()[:7]).strip()
-
-    spent_month = round(
-        sum(
-            float(r["monto"])
-            for r in rows
-            if str(r.get("moneda", "")).upper() == moneda
-            and str(r.get("fecha", "")).startswith(month_prefix)
-        ),
-        2,
-    )
-    remaining = round(limit_amount - spent_month, 2)
-    pct = round((spent_month / limit_amount) * 100, 1) if limit_amount > 0 else 0.0
+    remaining = round(effective_fund - spent_month, 2)
+    pct = round((spent_month / effective_fund) * 100, 1) if effective_fund > 0 else 0.0
 
     return {
         "mes": month_prefix,
+        "cuenta": normalize_account(cuenta) if cuenta else "personal",
         "moneda": moneda,
-        "presupuesto": limit_amount,
+        "presupuesto_base": base_budget,
+        "ingresos_mes": income_month,
+        "presupuesto": effective_fund,
         "gastado": spent_month,
         "restante": remaining,
         "porcentaje_usado": pct,
@@ -126,16 +225,33 @@ def summarize_expenses(
     rows: list[dict[str, str]],
     categoria: str | None = None,
     budget: dict[str, Any] | None = None,
+    cuenta: str | None = None,
+    mes: str | None = None,
 ) -> dict[str, Any]:
-    """Calcula totales por moneda, categoría y estado de presupuesto."""
-    filtered = filter_expenses(rows, categoria=categoria, limite=max(1, len(rows)))
+    """Calcula totales de gastos, ingresos y estado del presupuesto."""
+    filtered = filter_expenses(
+        rows,
+        categoria=categoria,
+        cuenta=cuenta,
+        tipo="gasto",
+        mes=mes,
+        limite=max(1, len(rows)),
+    )
+    incomes = filter_expenses(
+        rows,
+        cuenta=cuenta,
+        tipo="ingreso",
+        mes=mes,
+        limite=max(1, len(rows)),
+    )
     totals_by_currency: dict[str, float] = {}
     totals_by_category: dict[str, float] = {}
+    incomes_by_currency: dict[str, float] = {}
 
     for row in filtered:
         amount = float(row["monto"])
-        currency = str(row["moneda"])
-        cat = str(row["categoria"])
+        currency = row["moneda"]
+        cat = row["categoria"]
         totals_by_currency[currency] = round(
             totals_by_currency.get(currency, 0.0) + amount, 2
         )
@@ -143,11 +259,104 @@ def summarize_expenses(
             totals_by_category.get(cat, 0.0) + amount, 2
         )
 
+    for row in incomes:
+        amount = float(row["monto"])
+        currency = row["moneda"]
+        incomes_by_currency[currency] = round(
+            incomes_by_currency.get(currency, 0.0) + amount, 2
+        )
+
     return {
+        "cuenta": normalize_account(cuenta) if cuenta else "personal",
+        "mes": (mes or date.today().isoformat()[:7])[:7],
         "cantidad": len(filtered),
         "totales_por_moneda": totals_by_currency,
+        "ingresos_por_moneda": incomes_by_currency,
         "totales_por_categoria": totals_by_category,
-        "estado_presupuesto": compute_budget_status(rows, budget),
+        "estado_presupuesto": compute_budget_status(
+            rows, budget, target_month=mes, cuenta=cuenta
+        ),
+    }
+
+
+def build_monthly_insights(
+    rows: list[dict[str, str]],
+    budget: dict[str, Any] | None,
+    cuenta: str = "personal",
+    mes: str | None = None,
+) -> dict[str, Any]:
+    """Construye métricas semanales (Sem 1..4), categorías y movimientos de un mes."""
+    acc = normalize_account(cuenta)
+    norm_rows = [normalize_row(r) for r in rows if normalize_row(r)["cuenta"] == acc]
+
+    current_month = date.today().isoformat()[:7]
+    target_month = (mes or current_month).strip()[:7]
+
+    months_set = {current_month, target_month}
+    for r in norm_rows:
+        if len(r["fecha"]) >= 7:
+            months_set.add(r["fecha"][:7])
+    available_months = sorted(months_set)
+
+    month_rows = [r for r in norm_rows if r["fecha"].startswith(target_month)]
+    expenses = [r for r in month_rows if r["tipo"] == "gasto"]
+    incomes = [r for r in month_rows if r["tipo"] == "ingreso"]
+
+    spent_total = round(sum(float(r["monto"]) for r in expenses), 2)
+    income_total = round(sum(float(r["monto"]) for r in incomes), 2)
+    budget_status = compute_budget_status(
+        norm_rows, budget, target_month=target_month, cuenta=acc
+    )
+
+    week_buckets: dict[int, list[dict[str, str]]] = {1: [], 2: [], 3: [], 4: []}
+    for r in expenses:
+        try:
+            day = int(r["fecha"][8:10])
+        except (ValueError, IndexError):
+            day = 1
+        w = 1 if day <= 7 else 2 if day <= 14 else 3 if day <= 21 else 4
+        week_buckets[w].append(r)
+
+    semanas = [
+        {
+            "semana": w,
+            "total": round(sum(float(x["monto"]) for x in week_buckets[w]), 2),
+            "cantidad": len(week_buckets[w]),
+        }
+        for w in (1, 2, 3, 4)
+    ]
+
+    cat_totals: dict[str, float] = {}
+    for r in expenses:
+        cat_totals[r["categoria"]] = round(
+            cat_totals.get(r["categoria"], 0.0) + float(r["monto"]), 2
+        )
+
+    categorias = [
+        {
+            "categoria": cat,
+            "total": val,
+            "porcentaje": round((val / spent_total) * 100, 1) if spent_total > 0 else 0.0,
+        }
+        for cat, val in sorted(cat_totals.items(), key=lambda kv: kv[1], reverse=True)
+    ]
+
+    movimientos = sorted(
+        month_rows,
+        key=lambda r: (r["fecha"], int(r["id"]) if r["id"].isdigit() else 0),
+        reverse=True,
+    )
+
+    return {
+        "cuenta": acc,
+        "mes": target_month,
+        "meses_disponibles": available_months,
+        "gastado": spent_total,
+        "ingresos": income_total,
+        "estado_presupuesto": budget_status,
+        "semanas": semanas,
+        "categorias": categorias,
+        "movimientos": movimientos,
     }
 
 
@@ -185,10 +394,10 @@ class ExpenseRepository:
                 writer.writeheader()
 
     def read_all(self) -> list[dict[str, str]]:
-        """Lee todos los gastos almacenados en orden cronológico."""
+        """Lee todos los movimientos almacenados en orden cronológico."""
         self._ensure_file()
         with self.csv_path.open("r", newline="", encoding="utf-8") as f:
-            return list(csv.DictReader(f))
+            return [normalize_row(r) for r in csv.DictReader(f)]
 
     def write_all(self, rows: list[dict[str, Any]]) -> None:
         """Sobrescribe el archivo CSV con la lista actualizada de filas."""
@@ -196,7 +405,7 @@ class ExpenseRepository:
         with self.csv_path.open("w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=CSV_HEADERS)
             writer.writeheader()
-            writer.writerows(rows)
+            writer.writerows([normalize_row(r) for r in rows])
 
     def add_expense(
         self,
@@ -205,8 +414,10 @@ class ExpenseRepository:
         categoria: str = "Otros",
         moneda: str = "PEN",
         fecha: str | None = None,
+        tipo: str = "gasto",
+        cuenta: str = "personal",
     ) -> dict[str, Any]:
-        """Registra un nuevo gasto y devuelve la fila creada."""
+        """Registra un nuevo gasto o ingreso y devuelve la fila creada."""
         rows = self.read_all()
         expense = build_expense_row(
             rows=rows,
@@ -215,6 +426,8 @@ class ExpenseRepository:
             categoria=categoria,
             moneda=moneda,
             fecha=fecha,
+            tipo=tipo,
+            cuenta=cuenta,
         )
         rows.append(expense)
         self.write_all(rows)
@@ -225,63 +438,124 @@ class ExpenseRepository:
         categoria: str | None = None,
         fecha_desde: str | None = None,
         limite: int = 10,
+        cuenta: str | None = None,
+        tipo: str | None = "gasto",
+        mes: str | None = None,
     ) -> list[dict[str, str]]:
-        """Filtra gastos por categoría o fecha mínima."""
+        """Filtra movimientos por cuenta, tipo, mes, categoría o fecha mínima."""
         return filter_expenses(
             self.read_all(),
             categoria=categoria,
             fecha_desde=fecha_desde,
             limite=limite,
+            cuenta=cuenta,
+            tipo=tipo,
+            mes=mes,
         )
 
-    def summarize(self, categoria: str | None = None) -> dict[str, Any]:
+    def summarize(
+        self,
+        categoria: str | None = None,
+        cuenta: str | None = None,
+        mes: str | None = None,
+    ) -> dict[str, Any]:
         """Calcula totales por moneda, categoría y saldo del presupuesto."""
+        acc = normalize_account(cuenta) if cuenta else "personal"
         return summarize_expenses(
-            self.read_all(), categoria=categoria, budget=self.get_budget()
+            self.read_all(),
+            categoria=categoria,
+            budget=self.get_budget(cuenta=acc),
+            cuenta=cuenta,
+            mes=mes,
         )
 
-    def set_budget(self, monto: float, moneda: str = "PEN") -> dict[str, Any]:
-        """Define o actualiza el presupuesto mensual del usuario."""
+    def _read_budgets_map(self) -> dict[str, dict[str, Any]]:
+        if not self.budget_path.exists():
+            return {}
+        try:
+            raw = json.loads(self.budget_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, json.JSONDecodeError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        # Compatibilidad con formato antiguo plano {"monto": ..., "moneda": ...}
+        if "monto" in raw and "personal" not in raw:
+            return {"personal": raw}
+        return raw
+
+    def set_budget(
+        self, monto: float, moneda: str = "PEN", cuenta: str = "personal"
+    ) -> dict[str, Any]:
+        """Define o actualiza el presupuesto mensual para una cuenta."""
         if float(monto) <= 0:
             raise ValueError("El presupuesto debe ser mayor que cero.")
+        acc = normalize_account(cuenta)
         data = {
+            "cuenta": acc,
             "monto": round(float(monto), 2),
             "moneda": moneda.upper().strip() or "PEN",
             "actualizado": date.today().isoformat(),
         }
+        budgets = self._read_budgets_map()
+        budgets[acc] = data
         self.budget_path.parent.mkdir(parents=True, exist_ok=True)
         self.budget_path.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+            json.dumps(budgets, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         return data
 
-    def get_budget(self) -> dict[str, Any] | None:
-        """Devuelve el presupuesto configurado o None si aún no se definió."""
-        if not self.budget_path.exists():
+    def get_budget(self, cuenta: str = "personal") -> dict[str, Any] | None:
+        """Devuelve el presupuesto configurado para la cuenta o None."""
+        acc = normalize_account(cuenta)
+        data = self._read_budgets_map().get(acc)
+        if not isinstance(data, dict):
             return None
         try:
-            data = json.loads(self.budget_path.read_text(encoding="utf-8"))
             if float(data.get("monto", 0)) <= 0:
                 return None
             return data
-        except (OSError, ValueError, json.JSONDecodeError):
+        except (TypeError, ValueError):
             return None
 
-    def delete_last(self) -> dict[str, str] | None:
-        """Elimina y devuelve el último gasto registrado, o None si está vacío."""
+    def delete_last(self, cuenta: str | None = None) -> dict[str, str] | None:
+        """Elimina y devuelve el último movimiento registrado (opcionalmente de una cuenta)."""
         rows = self.read_all()
         if not rows:
+            return None
+        if cuenta:
+            acc = normalize_account(cuenta)
+            for idx in range(len(rows) - 1, -1, -1):
+                if rows[idx]["cuenta"] == acc:
+                    removed = rows.pop(idx)
+                    self.write_all(rows)
+                    return removed
             return None
         removed = rows.pop()
         self.write_all(rows)
         return removed
 
+    def delete_by_id(
+        self, record_id: str, cuenta: str | None = None
+    ) -> dict[str, str] | None:
+        """Elimina un movimiento por ID verificando la cuenta si se especifica."""
+        rows = self.read_all()
+        target_id = str(record_id).strip()
+        acc = normalize_account(cuenta) if cuenta else None
+        for idx in range(len(rows) - 1, -1, -1):
+            if rows[idx]["id"] == target_id and (acc is None or rows[idx]["cuenta"] == acc):
+                removed = rows.pop(idx)
+                self.write_all(rows)
+                return removed
+        return None
+
 
 def build_tool_registry(
     repo: ExpenseStorage,
     calendar_repo: Any | None = None,
+    cuenta: str = "personal",
 ) -> dict[str, ToolSpec]:
-    """Construye el catálogo de herramientas que el asistente puede invocar."""
+    """Construye el catálogo de herramientas acotado a la cuenta activa."""
+    active_account = normalize_account(cuenta)
 
     def registrar_gasto(
         monto: float,
@@ -296,9 +570,29 @@ def build_tool_registry(
             categoria=categoria,
             moneda=moneda,
             fecha=fecha,
+            tipo="gasto",
+            cuenta=active_account,
         )
-        resumen = repo.summarize()
+        resumen = repo.summarize(cuenta=active_account)
         return {"ok": True, "gasto_registrado": gasto, "resumen_actual": resumen}
+
+    def registrar_ingreso(
+        monto: float,
+        descripcion: str,
+        moneda: str = "PEN",
+        fecha: str | None = None,
+    ) -> dict[str, Any]:
+        ingreso = repo.add_expense(
+            monto=monto,
+            descripcion=descripcion,
+            categoria="Ingreso",
+            moneda=moneda,
+            fecha=fecha,
+            tipo="ingreso",
+            cuenta=active_account,
+        )
+        resumen = repo.summarize(cuenta=active_account)
+        return {"ok": True, "ingreso_registrado": ingreso, "resumen_actual": resumen}
 
     def consultar_gastos(
         categoria: str | None = None,
@@ -306,53 +600,72 @@ def build_tool_registry(
         limite: int = 10,
     ) -> dict[str, Any]:
         gastos = repo.query_expenses(
-            categoria=categoria, fecha_desde=fecha_desde, limite=limite
+            categoria=categoria,
+            fecha_desde=fecha_desde,
+            limite=limite,
+            cuenta=active_account,
+            tipo="gasto",
         )
         return {"ok": True, "cantidad": len(gastos), "gastos": gastos}
 
     def resumen_gastos(categoria: str | None = None) -> dict[str, Any]:
-        return {"ok": True, **repo.summarize(categoria=categoria)}
+        return {"ok": True, **repo.summarize(categoria=categoria, cuenta=active_account)}
 
     def eliminar_ultimo_gasto() -> dict[str, Any]:
-        removed = repo.delete_last()
+        removed = repo.delete_last(cuenta=active_account)
         if removed is None:
-            return {"ok": False, "mensaje": "No hay gastos registrados para eliminar."}
-        return {"ok": True, "gasto_eliminado": removed, "resumen_actual": repo.summarize()}
+            return {"ok": False, "mensaje": "No hay movimientos registrados para eliminar."}
+        return {
+            "ok": True,
+            "gasto_eliminado": removed,
+            "resumen_actual": repo.summarize(cuenta=active_account),
+        }
 
     def definir_presupuesto(monto: float, moneda: str = "PEN") -> dict[str, Any]:
-        repo.set_budget(monto=monto, moneda=moneda)
-        resumen = repo.summarize()
+        repo.set_budget(monto=monto, moneda=moneda, cuenta=active_account)
+        resumen = repo.summarize(cuenta=active_account)
         return {
             "ok": True,
             "estado_presupuesto": resumen["estado_presupuesto"],
         }
 
     def consultar_presupuesto() -> dict[str, Any]:
-        resumen = repo.summarize()
+        resumen = repo.summarize(cuenta=active_account)
         estado = resumen.get("estado_presupuesto")
         if estado is None:
             return {
                 "ok": False,
-                "mensaje": "Aún no has definido un presupuesto. Dime por ejemplo: 'mi presupuesto es 800 soles'.",
+                "mensaje": "Aún no has definido un presupuesto o ingreso para esta cuenta.",
             }
         return {"ok": True, "estado_presupuesto": estado}
 
     specs = [
         ToolSpec(
             name="registrar_gasto",
-            description="Registra un nuevo gasto en la hoja de gastos.",
+            description="Registra un nuevo gasto en la cuenta activa.",
             parameters={
                 "monto": "number (requerido)",
                 "descripcion": "string (requerido)",
-                "categoria": "string (opcional, ej: Alimentación, Transporte, Servicios, Ocio, Otros)",
+                "categoria": "string (opcional, ej: Alimentación, Transporte, Alojamiento, Servicios, Ocio, Salud, Otros)",
                 "moneda": "string (opcional, por defecto PEN)",
                 "fecha": "string YYYY-MM-DD (opcional, por defecto hoy)",
             },
             handler=registrar_gasto,
         ),
         ToolSpec(
+            name="registrar_ingreso",
+            description="Registra un nuevo ingreso o aporte de dinero que suma al fondo de la cuenta activa.",
+            parameters={
+                "monto": "number (requerido)",
+                "descripcion": "string (requerido, ej: Aporte Daniel, Aporte Silvia, Sueldo)",
+                "moneda": "string (opcional, por defecto PEN)",
+                "fecha": "string YYYY-MM-DD (opcional, por defecto hoy)",
+            },
+            handler=registrar_ingreso,
+        ),
+        ToolSpec(
             name="consultar_gastos",
-            description="Lista los últimos gastos registrados, con filtro opcional por categoría o fecha.",
+            description="Lista los últimos gastos registrados de la cuenta activa, con filtro opcional por categoría o fecha.",
             parameters={
                 "categoria": "string (opcional)",
                 "fecha_desde": "string YYYY-MM-DD (opcional)",
@@ -362,19 +675,19 @@ def build_tool_registry(
         ),
         ToolSpec(
             name="resumen_gastos",
-            description="Calcula el total gastado por moneda y por categoría.",
+            description="Calcula el total gastado, ingresos y saldo restante de la cuenta activa.",
             parameters={"categoria": "string (opcional)"},
             handler=resumen_gastos,
         ),
         ToolSpec(
             name="eliminar_ultimo_gasto",
-            description="Elimina el último gasto guardado en caso de error.",
+            description="Elimina el último movimiento guardado en la cuenta activa en caso de error.",
             parameters={},
             handler=eliminar_ultimo_gasto,
         ),
         ToolSpec(
             name="definir_presupuesto",
-            description="Define o actualiza el monto de presupuesto mensual para controlar cuánto dinero queda.",
+            description="Define o actualiza el monto de presupuesto mensual de la cuenta activa.",
             parameters={
                 "monto": "number (requerido, monto total disponible)",
                 "moneda": "string (opcional, por defecto PEN)",
@@ -383,7 +696,7 @@ def build_tool_registry(
         ),
         ToolSpec(
             name="consultar_presupuesto",
-            description="Consulta cuánto dinero del presupuesto se ha gastado y cuánto saldo queda disponible.",
+            description="Consulta cuánto dinero del presupuesto/fondo se ha gastado y cuánto saldo queda disponible.",
             parameters={},
             handler=consultar_presupuesto,
         ),

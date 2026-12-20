@@ -14,16 +14,33 @@ SYSTEM_PROMPT = (
     "Reglas clave del usuario:\n"
     "1. GASTOS: Por defecto se registran con la fecha de HOY, salvo que indique una fecha pasada "
     "(ej. 'ayer gasté 40 h', 'el 28 gasté en comida'). Un gasto nunca es en el futuro. "
-    "Suelen incluir moneda ('soles', 'S/', '$') o verbos de gasto ('gasté', 'pagué', 'compré'). "
     "Abreviaturas personales: 'h' sola significa 'Hostal' (categoría 'Alojamiento').\n"
-    "2. CALENDARIO / PLANES: Suelen incluir fecha (ej. '24 de diciembre', '30 de julio', 'mañana') "
+    "2. INGRESOS / APORTES: Si el usuario dice 'ingreso', 'aporte', 'deposité', 'puse 300 soles al fondo', "
+    "usa la herramienta `registrar_ingreso` para sumarlo al fondo disponible.\n"
+    "3. CALENDARIO / PLANES: Suelen incluir fecha (ej. '24 de diciembre', '30 de julio', 'mañana') "
     "y/o horario (ej. 'de 4 a 7pm', 'de 4pm a 10pm', 'a las 10am'). "
     "Los planes, citas, salidas o exámenes son SIEMPRE hoy o a futuro, NUNCA en el pasado "
     "(si la fecha indicada ya pasó este año, agenda para el año siguiente).\n"
-    "3. DUDA / AMBIGÜEDAD: Si el mensaje no deja claro si se trata de un gasto o de un plan "
+    "4. DUDA / AMBIGÜEDAD: Si el mensaje no deja claro si se trata de un gasto o de un plan "
     "para el calendario, NO adivines ni guardes todavía: pregunta brevemente al usuario "
     "si desea anotarlo como gasto o como plan en su calendario."
 )
+
+PARTNER_SYSTEM_PROMPT = (
+    "Eres el asistente financiero de la CUENTA DE PAREJA (fondo conjunto de gastos e ingresos). "
+    "Esta cuenta NO usa calendario: aquí solo se registran gastos, ingresos/aportes y presupuesto de pareja.\n"
+    "Reglas clave:\n"
+    "1. GASTOS DE PAREJA: Por defecto con la fecha de HOY, salvo que indique una fecha pasada ('ayer', 'el 28'). "
+    "Abreviatura: 'h' sola significa 'Hostal' (categoría 'Alojamiento'), ej. '40 h' = gasto de 40 soles en Hostal.\n"
+    "2. INGRESOS / APORTES: Si dice 'ingreso', 'aporte', 'pusimos 300', usa `registrar_ingreso` para sumarlo al fondo de pareja.\n"
+    "3. Nunca mezcles ni menciones cuentas personales externas."
+)
+
+
+def build_system_prompt(cuenta: str = "personal", has_calendar: bool = True) -> str:
+    if cuenta == "pareja" or not has_calendar:
+        return PARTNER_SYSTEM_PROMPT
+    return SYSTEM_PROMPT
 
 
 class ExpenseAgent:
@@ -36,6 +53,7 @@ class ExpenseAgent:
         max_steps: int = 5,
         max_history: int = 30,
         verbose: bool = True,
+        system_prompt: str | None = None,
     ) -> None:
         self.llm = llm
         self.tools = tools
@@ -43,7 +61,7 @@ class ExpenseAgent:
         self.max_history = max_history
         self.verbose = verbose
         self.messages: list[dict[str, Any]] = [
-            {"role": "system", "content": SYSTEM_PROMPT}
+            {"role": "system", "content": system_prompt or SYSTEM_PROMPT}
         ]
 
     def _trim_history(self) -> None:

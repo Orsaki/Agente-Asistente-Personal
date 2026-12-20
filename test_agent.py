@@ -12,7 +12,7 @@ from agent import ExpenseAgent
 from calendar_tools import GoogleCalendarRepository, LocalCalendarRepository
 from llm_gemini import GeminiLLMClient
 from llm_mock import RuleBasedMockLLM
-from server import ChatRequest, create_app
+from server import BudgetUpdateRequest, ChatRequest, RecordCreateRequest, create_app
 from sheets_repo import GoogleSheetsRepository
 from tools import CSV_HEADERS, ExpenseRepository, build_tool_registry
 
@@ -347,6 +347,72 @@ class TestGeminiAndServer(unittest.TestCase):
         removed = gcal.delete_event()
         self.assertIsNotNone(removed)
         self.assertEqual(len(gcal.list_events(fecha_desde="2026-12-20")), 0)
+
+    def test_multi_account_partner_pin_incomes_and_insights(self) -> None:
+        app = create_app(
+            repo=self.repo,
+            calendar_repo=self.cal_repo,
+            llm=RuleBasedMockLLM(),
+            access_token="owner-secret",
+            partner_access_token="partner-secret",
+        )
+        routes = {r.path: r.endpoint for r in app.routes if hasattr(r, "endpoint")}
+
+        # Owner ve ambas cuentas y calendario
+        me_owner = routes["/api/auth/me"](x_access_token="owner-secret")
+        self.assertEqual(me_owner["role"], "owner")
+        self.assertEqual(me_owner["allowed_accounts"], ["personal", "pareja"])
+        self.assertTrue(me_owner["calendar_enabled"])
+
+        # Partner solo ve pareja y sin calendario
+        me_partner = routes["/api/auth/me"](x_access_token="partner-secret")
+        self.assertEqual(me_partner["role"], "partner")
+        self.assertEqual(me_partner["allowed_accounts"], ["pareja"])
+        self.assertFalse(me_partner["calendar_enabled"])
+
+        # Partner bloqueado de personal y de calendario (403)
+        with self.assertRaises(HTTPException) as ctx_pers:
+            routes["/api/summary"](categoria=None, cuenta="personal", mes=None, x_access_token="partner-secret")
+        self.assertEqual(ctx_pers.exception.status_code, 403)
+
+        with self.assertRaises(HTTPException) as ctx_cal:
+            routes["/api/agenda"](fecha_desde=None, limite=10, x_access_token="partner-secret")
+        self.assertEqual(ctx_cal.exception.status_code, 403)
+
+        # Partner escribe "40 h" y suma ingreso 300 en Cuenta de Pareja
+        routes["/api/records"](
+            RecordCreateRequest(
+                monto=300,
+                descripcion="Aporte conjunto",
+                tipo="ingreso",
+                cuenta="pareja",
+                fecha="2026-12-02",
+            ),
+            x_access_token="partner-secret",
+        )
+        chat_res = routes["/api/chat"](
+            ChatRequest(message="40 h", cuenta="pareja"),
+            x_access_token="partner-secret",
+        )
+        self.assertEqual(chat_res["cuenta"], "pareja")
+        self.assertIn("Hostal", chat_res["reply"])
+        self.assertEqual(chat_res["summary"]["estado_presupuesto"]["restante"], 260.0)
+
+        # Personal sigue completamente separado (0 gastos)
+        personal_sum = routes["/api/summary"](
+            categoria=None, cuenta="personal", mes="2026-12", x_access_token="owner-secret"
+        )
+        self.assertEqual(personal_sum["cantidad"], 0)
+
+        # Insights por mes y semanas para Pareja
+        ins = routes["/api/insights"](
+            cuenta="pareja", mes="2026-12", x_access_token="partner-secret"
+        )
+        self.assertEqual(ins["gastado"], 40.0)
+        self.assertEqual(ins["ingresos"], 300.0)
+        self.assertEqual(len(ins["semanas"]), 4)
+        self.assertEqual(ins["categorias"][0]["categoria"], "Alojamiento")
+        self.assertEqual(ins["categorias"][0]["porcentaje"], 100.0)
 
 
 if __name__ == "__main__":

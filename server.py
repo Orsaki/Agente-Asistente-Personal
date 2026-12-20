@@ -1,9 +1,13 @@
-"""Servidor FastAPI para el agente controlador de gastos (Fase 3).
+"""Servidor FastAPI para Mi Asistente Personal (Personal + Cuenta de Pareja).
 
 Expone:
-- Mini app web privada (PWA) en ``GET /`` para usar desde un ícono en el celular.
-- API JSON (``/api/chat``, ``/api/summary``, ``/api/expenses``) protegida por ``APP_ACCESS_TOKEN``.
-- Webhook opcional de Telegram (``POST /webhook/telegram``) restringido a ``TELEGRAM_ALLOWED_USER_IDS``.
+- App Web móvil (PWA) en ``GET /``.
+- Autenticación con 2 PINs:
+  - ``APP_ACCESS_TOKEN`` (dueño: acceso completo a ``personal``, ``pareja`` y Google Calendar).
+  - ``PARTNER_ACCESS_TOKEN`` (pareja: acceso exclusivo a ``pareja``, sin ver ``personal`` ni calendario).
+- API de Chat IA (``POST /api/chat``), Insights por mes/semana (``GET /api/insights``),
+  registro directo en 1 toque (``POST /api/records``, ``POST /api/events``, ``POST /api/budget``)
+  y webhook opcional de Telegram (``POST /webhook/telegram``).
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from agent import ExpenseAgent
+from agent import ExpenseAgent, build_system_prompt
 from calendar_tools import (
     DEFAULT_AGENDA_PATH,
     CalendarStorage,
@@ -31,13 +35,47 @@ from config import load_dotenv
 from llm_gemini import GeminiLLMClient
 from llm_mock import LLMClient, RuleBasedMockLLM
 from sheets_repo import GoogleSheetsRepository
-from tools import DEFAULT_STORAGE_PATH, ExpenseRepository, ExpenseStorage, build_tool_registry
+from tools import (
+    DEFAULT_STORAGE_PATH,
+    ExpenseRepository,
+    ExpenseStorage,
+    build_monthly_insights,
+    build_tool_registry,
+    normalize_account,
+    normalize_record_type,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=1000)
+    cuenta: str = Field(default="personal")
+
+
+class RecordCreateRequest(BaseModel):
+    monto: float = Field(..., gt=0)
+    descripcion: str = Field(default="", max_length=200)
+    categoria: str = Field(default="Otros", max_length=80)
+    moneda: str = Field(default="PEN", max_length=10)
+    fecha: str | None = None
+    tipo: str = Field(default="gasto")
+    cuenta: str = Field(default="personal")
+
+
+class BudgetUpdateRequest(BaseModel):
+    monto: float = Field(..., gt=0)
+    moneda: str = Field(default="PEN", max_length=10)
+    cuenta: str = Field(default="personal")
+
+
+class EventCreateRequest(BaseModel):
+    titulo: str = Field(..., min_length=1, max_length=200)
+    fecha: str = Field(..., min_length=10, max_length=10)
+    hora: str | None = None
+    duracion_minutos: int = Field(default=60, ge=15, le=1440)
+    categoria: str = Field(default="Personal", max_length=60)
+    descripcion: str = Field(default="", max_length=500)
 
 
 def _create_default_storage() -> tuple[ExpenseStorage, str]:
@@ -76,6 +114,7 @@ def create_app(
     calendar_repo: CalendarStorage | None = None,
     llm: LLMClient | None = None,
     access_token: str | None = None,
+    partner_access_token: str | None = None,
     telegram_bot_token: str | None = None,
     telegram_allowed_user_ids: set[int] | None = None,
     telegram_webhook_secret: str | None = None,
@@ -99,18 +138,41 @@ def create_app(
         )
 
     if llm is None:
-        active_llm, llm_label = _create_default_llm()
+        llm_personal, llm_label = _create_default_llm()
+        llm_pareja, _ = _create_default_llm()
     else:
-        active_llm = llm
+        llm_personal = llm
+        llm_pareja = llm
         llm_label = type(llm).__name__
 
-    tools = build_tool_registry(active_repo, calendar_repo=active_calendar)
-    agent = ExpenseAgent(llm=active_llm, tools=tools, verbose=False)
+    agents: dict[str, ExpenseAgent] = {
+        "personal": ExpenseAgent(
+            llm=llm_personal,
+            tools=build_tool_registry(
+                active_repo, calendar_repo=active_calendar, cuenta="personal"
+            ),
+            verbose=False,
+            system_prompt=build_system_prompt("personal", has_calendar=True),
+        ),
+        "pareja": ExpenseAgent(
+            llm=llm_pareja,
+            tools=build_tool_registry(
+                active_repo, calendar_repo=None, cuenta="pareja"
+            ),
+            verbose=False,
+            system_prompt=build_system_prompt("pareja", has_calendar=False),
+        ),
+    }
     lock = threading.Lock()
 
-    resolved_token = (
+    resolved_owner_token = (
         access_token if access_token is not None else os.getenv("APP_ACCESS_TOKEN", "")
-    )
+    ).strip()
+    resolved_partner_token = (
+        partner_access_token
+        if partner_access_token is not None
+        else os.getenv("PARTNER_ACCESS_TOKEN", "")
+    ).strip()
     resolved_tg_token = (
         telegram_bot_token
         if telegram_bot_token is not None
@@ -128,15 +190,41 @@ def create_app(
     )
     tg_http_post = telegram_post or requests.post
 
-    app = FastAPI(title="Agente Controlador de Gastos")
+    app = FastAPI(title="Mi Asistente Personal")
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-    def _require_access(x_access_token: str | None) -> None:
-        if not resolved_token:
-            return
-        if not x_access_token or not hmac.compare_digest(x_access_token, resolved_token):
-            raise HTTPException(status_code=401, detail="Acceso no autorizado.")
+    def _require_role(x_access_token: str | None) -> str:
+        """Devuelve 'owner' o 'partner' según el PIN enviado."""
+        if not resolved_owner_token and not resolved_partner_token:
+            return "owner"
+        candidate = (x_access_token or "").strip()
+        if resolved_owner_token and candidate and hmac.compare_digest(
+            candidate, resolved_owner_token
+        ):
+            return "owner"
+        if resolved_partner_token and candidate and hmac.compare_digest(
+            candidate, resolved_partner_token
+        ):
+            return "partner"
+        raise HTTPException(status_code=401, detail="PIN incorrecto o requerido.")
+
+    def _resolve_account(role: str, requested: str | None) -> str:
+        if role == "partner":
+            if requested and normalize_account(requested) != "pareja":
+                raise HTTPException(
+                    status_code=403,
+                    detail="Tu acceso está habilitado únicamente para Cuenta de Pareja.",
+                )
+            return "pareja"
+        return normalize_account(requested)
+
+    def _require_owner(role: str) -> None:
+        if role != "owner":
+            raise HTTPException(
+                status_code=403,
+                detail="Esta sección es exclusiva de la cuenta personal.",
+            )
 
     @app.get("/")
     def index() -> FileResponse:
@@ -149,7 +237,7 @@ def create_app(
             "storage": storage_label,
             "calendar": calendar_label,
             "llm": llm_label,
-            "pin_required": bool(resolved_token),
+            "pin_required": bool(resolved_owner_token or resolved_partner_token),
         }
 
     @app.get("/api/status")
@@ -158,7 +246,24 @@ def create_app(
             "storage": storage_label,
             "calendar": calendar_label,
             "llm": llm_label,
-            "pin_required": bool(resolved_token),
+            "pin_required": bool(resolved_owner_token or resolved_partner_token),
+        }
+
+    @app.get("/api/auth/me")
+    def api_auth_me(
+        x_access_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        role = _require_role(x_access_token)
+        allowed = ["personal", "pareja"] if role == "owner" else ["pareja"]
+        previews: dict[str, Any] = {}
+        with lock:
+            for acc in allowed:
+                previews[acc] = active_repo.summarize(cuenta=acc)
+        return {
+            "role": role,
+            "allowed_accounts": allowed,
+            "calendar_enabled": role == "owner",
+            "previews": previews,
         }
 
     @app.post("/api/chat")
@@ -166,54 +271,173 @@ def create_app(
         payload: ChatRequest,
         x_access_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        _require_access(x_access_token)
+        role = _require_role(x_access_token)
+        acc = _resolve_account(role, payload.cuenta)
         with lock:
-            reply = agent.handle_message(payload.message)
-            summary = active_repo.summarize()
-            recent = active_repo.query_expenses(limite=6)
-            agenda = active_calendar.list_events(limite=6)
+            reply = agents[acc].handle_message(payload.message)
+            summary = active_repo.summarize(cuenta=acc)
+            recent = active_repo.query_expenses(
+                limite=10, cuenta=acc, tipo="todos"
+            )
+            agenda = (
+                active_calendar.list_events(limite=15)
+                if role == "owner" and acc == "personal"
+                else []
+            )
         return {
             "reply": reply,
+            "cuenta": acc,
             "summary": summary,
             "recent": recent,
             "agenda": agenda,
         }
 
+    @app.get("/api/summary")
+    def api_summary(
+        categoria: str | None = None,
+        cuenta: str | None = None,
+        mes: str | None = None,
+        x_access_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        role = _require_role(x_access_token)
+        acc = _resolve_account(role, cuenta)
+        with lock:
+            return active_repo.summarize(categoria=categoria, cuenta=acc, mes=mes)
+
+    @app.get("/api/insights")
+    def api_insights(
+        cuenta: str | None = None,
+        mes: str | None = None,
+        x_access_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        role = _require_role(x_access_token)
+        acc = _resolve_account(role, cuenta)
+        with lock:
+            all_rows = active_repo.read_all()
+            budget = active_repo.get_budget(cuenta=acc)
+            return build_monthly_insights(all_rows, budget, cuenta=acc, mes=mes)
+
+    @app.get("/api/expenses")
+    def api_expenses(
+        categoria: str | None = None,
+        fecha_desde: str | None = None,
+        mes: str | None = None,
+        tipo: str = "gasto",
+        cuenta: str | None = None,
+        limite: int = 20,
+        x_access_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        role = _require_role(x_access_token)
+        acc = _resolve_account(role, cuenta)
+        with lock:
+            gastos = active_repo.query_expenses(
+                categoria=categoria,
+                fecha_desde=fecha_desde,
+                limite=limite,
+                cuenta=acc,
+                tipo=tipo,
+                mes=mes,
+            )
+        return {"cuenta": acc, "cantidad": len(gastos), "gastos": gastos}
+
+    @app.post("/api/records")
+    def api_create_record(
+        payload: RecordCreateRequest,
+        x_access_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        role = _require_role(x_access_token)
+        acc = _resolve_account(role, payload.cuenta)
+        rec_type = normalize_record_type(payload.tipo)
+        cat = "Ingreso" if rec_type == "ingreso" else (payload.categoria.strip() or "Otros")
+        desc = payload.descripcion.strip() or ("Ingreso" if rec_type == "ingreso" else cat)
+        with lock:
+            record = active_repo.add_expense(
+                monto=payload.monto,
+                descripcion=desc,
+                categoria=cat,
+                moneda=payload.moneda,
+                fecha=payload.fecha,
+                tipo=rec_type,
+                cuenta=acc,
+            )
+            summary = active_repo.summarize(cuenta=acc)
+        return {"ok": True, "record": record, "summary": summary}
+
+    @app.delete("/api/records/{record_id}")
+    def api_delete_record(
+        record_id: str,
+        cuenta: str | None = None,
+        x_access_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        role = _require_role(x_access_token)
+        acc = _resolve_account(role, cuenta)
+        with lock:
+            removed = active_repo.delete_by_id(record_id, cuenta=acc)
+            if removed is None:
+                raise HTTPException(status_code=404, detail="Movimiento no encontrado.")
+            summary = active_repo.summarize(cuenta=acc)
+        return {"ok": True, "deleted": removed, "summary": summary}
+
+    @app.post("/api/budget")
+    def api_set_budget(
+        payload: BudgetUpdateRequest,
+        x_access_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        role = _require_role(x_access_token)
+        acc = _resolve_account(role, payload.cuenta)
+        with lock:
+            active_repo.set_budget(
+                monto=payload.monto, moneda=payload.moneda, cuenta=acc
+            )
+            summary = active_repo.summarize(cuenta=acc)
+        return {"ok": True, "summary": summary}
+
     @app.get("/api/agenda")
     def api_agenda(
         fecha_desde: str | None = None,
-        limite: int = 10,
+        limite: int = 20,
         x_access_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        _require_access(x_access_token)
+        role = _require_role(x_access_token)
+        _require_owner(role)
         with lock:
             eventos = active_calendar.list_events(
                 fecha_desde=fecha_desde, limite=limite
             )
         return {"cantidad": len(eventos), "eventos": eventos}
 
-    @app.get("/api/summary")
-    def api_summary(
-        categoria: str | None = None,
+    @app.post("/api/events")
+    def api_create_event(
+        payload: EventCreateRequest,
         x_access_token: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        _require_access(x_access_token)
+        role = _require_role(x_access_token)
+        _require_owner(role)
         with lock:
-            return active_repo.summarize(categoria=categoria)
-
-    @app.get("/api/expenses")
-    def api_expenses(
-        categoria: str | None = None,
-        fecha_desde: str | None = None,
-        limite: int = 10,
-        x_access_token: str | None = Header(default=None),
-    ) -> dict[str, Any]:
-        _require_access(x_access_token)
-        with lock:
-            gastos = active_repo.query_expenses(
-                categoria=categoria, fecha_desde=fecha_desde, limite=limite
+            event = active_calendar.add_event(
+                titulo=payload.titulo,
+                fecha=payload.fecha,
+                hora=payload.hora,
+                duracion_minutos=payload.duracion_minutos,
+                categoria=payload.categoria,
+                descripcion=payload.descripcion,
             )
-        return {"cantidad": len(gastos), "gastos": gastos}
+            eventos = active_calendar.list_events(limite=20)
+        return {"ok": True, "evento": event, "eventos": eventos}
+
+    @app.delete("/api/events/{event_id}")
+    def api_delete_event(
+        event_id: str,
+        x_access_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        role = _require_role(x_access_token)
+        _require_owner(role)
+        with lock:
+            removed = active_calendar.delete_event(event_id=event_id)
+            if removed is None:
+                raise HTTPException(status_code=404, detail="Evento no encontrado.")
+            eventos = active_calendar.list_events(limite=20)
+        return {"ok": True, "deleted": removed, "eventos": eventos}
 
     @app.post("/webhook/telegram")
     def telegram_webhook(
@@ -241,7 +465,7 @@ def create_app(
             return {"ok": True, "ignored": "unauthorized_user"}
 
         with lock:
-            reply = agent.handle_message(text)
+            reply = agents["personal"].handle_message(text)
 
         if resolved_tg_token:
             tg_url = f"https://api.telegram.org/bot{resolved_tg_token}/sendMessage"
