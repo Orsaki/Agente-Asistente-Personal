@@ -23,9 +23,10 @@ from tools import (
 )
 
 DEFAULT_CREDENTIALS_PATH = Path(__file__).resolve().parent / "credentials.json"
-SCOPES = (
+SHEETS_ONLY_SCOPES = ("https://www.googleapis.com/auth/spreadsheets",)
+SHEETS_BY_NAME_SCOPES = (
     "https://www.googleapis.com/auth/spreadsheets",
-    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/drive.readonly",
 )
 BUDGET_HEADERS = ["cuenta", "monto", "moneda", "actualizado"]
 
@@ -91,10 +92,17 @@ class GoogleSheetsRepository:
         self._ensure_headers()
         return self._worksheet
 
+    def _active_scopes(self) -> tuple[str, ...]:
+        """Principio de mínimo privilegio: solo spreadsheets cuando se abre por ID."""
+        if self.sheet_id:
+            return SHEETS_ONLY_SCOPES
+        return SHEETS_BY_NAME_SCOPES
+
     def _build_credentials(self, credentials_cls: Any) -> Any:
+        scopes = self._active_scopes()
         if self.credentials_json:
             info = json.loads(self.credentials_json)
-            return credentials_cls.from_service_account_info(info, scopes=SCOPES)
+            return credentials_cls.from_service_account_info(info, scopes=scopes)
 
         candidate = (
             self.credentials_file
@@ -113,7 +121,7 @@ class GoogleSheetsRepository:
 
         if not path.exists():
             raise RuntimeError(f"No existe el archivo de credenciales: {path}")
-        return credentials_cls.from_service_account_file(str(path), scopes=SCOPES)
+        return credentials_cls.from_service_account_file(str(path), scopes=scopes)
 
     def _ensure_headers(self) -> None:
         ws = self._worksheet

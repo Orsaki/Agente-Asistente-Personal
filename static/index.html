@@ -45,6 +45,10 @@
       flex-direction: column;
       position: relative;
       padding-bottom: calc(82px + env(safe-area-inset-bottom));
+      transition: max-width 0.2s ease;
+    }
+    .shell.wide-cal {
+      max-width: 1040px;
     }
     .screen {
       padding: 16px 16px 24px;
@@ -193,50 +197,122 @@
       cursor: pointer;
     }
 
-    /* Calendario mensual + semanal */
-    .month-grid-card {
+    /* Calendario mensual estilo Google Calendar + vista semanal abajo */
+    .gcal-card {
       background: var(--card);
-      border: 1px solid #ECEEF5;
-      border-radius: 22px;
-      padding: 12px 10px 14px;
+      border: 1px solid #E2E5EE;
+      border-radius: 20px;
+      overflow: hidden;
       box-shadow: 0 4px 18px rgba(17, 24, 39, 0.04);
     }
-    .cal-weekdays {
+    .gcal-weekdays {
       display: grid;
-      grid-template-columns: repeat(7, 1fr);
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      border-bottom: 1px solid #E5E7EB;
+      background: #FAFBFD;
+    }
+    .gcal-weekdays span {
       text-align: center;
       font-size: 0.68rem;
       font-weight: 700;
       color: var(--muted);
-      margin-bottom: 6px;
+      padding: 8px 2px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
     }
-    .cal-month-grid {
+    .gcal-grid {
       display: grid;
-      grid-template-columns: repeat(7, 1fr);
-      gap: 3px;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
     }
-    .cal-cell {
+    .gcal-cell {
       border: none;
-      background: transparent;
-      border-radius: 12px;
-      min-height: 40px;
-      padding: 4px 2px;
+      border-right: 1px solid #ECEEF5;
+      border-bottom: 1px solid #ECEEF5;
+      background: #FFFFFF;
+      min-height: 76px;
+      padding: 4px 3px 5px;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 3px;
+      align-items: stretch;
+      gap: 2px;
       cursor: pointer;
-      color: var(--text);
-      font-size: 0.8rem;
-      font-weight: 700;
+      text-align: left;
+      overflow: hidden;
+      min-width: 0;
     }
-    .cal-cell.empty { cursor: default; }
-    .cal-cell.today { background: var(--accent-soft); color: var(--accent); }
-    .cal-cell.active { background: var(--accent); color: #fff; }
-    .cal-dots { display: flex; gap: 2px; min-height: 5px; align-items: center; justify-content: center; }
-    .cal-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
-    .cal-cell.active .cal-dot { background: #fff; }
+    @media (min-width: 680px) {
+      .gcal-cell {
+        min-height: 112px;
+        padding: 6px 7px 8px;
+        gap: 3px;
+      }
+    }
+    .gcal-cell:nth-child(7n) { border-right: none; }
+    .gcal-cell.other-month { background: #FAFBFD; color: #9CA3AF; }
+    .gcal-cell.selected { background: #F5F3FF; box-shadow: inset 0 0 0 2px var(--accent); }
+    .gcal-day-head {
+      display: flex;
+      justify-content: center;
+      margin-bottom: 2px;
+    }
+    .gcal-day-num {
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: #374151;
+      padding: 2px 6px;
+      border-radius: 999px;
+      line-height: 1.2;
+    }
+    .gcal-cell.other-month .gcal-day-num { color: #9CA3AF; font-weight: 500; }
+    .gcal-cell.today .gcal-day-num {
+      background: #2563EB;
+      color: #FFFFFF;
+      font-weight: 800;
+    }
+    .gcal-ev-line {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 0.62rem;
+      line-height: 1.25;
+      color: #1F2937;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      padding: 1px 2px;
+      border-radius: 4px;
+    }
+    @media (min-width: 680px) {
+      .gcal-ev-line { font-size: 0.74rem; gap: 5px; padding: 1px 3px; }
+    }
+    .gcal-ev-line.all-day {
+      background: #2563EB;
+      color: #FFFFFF;
+      padding: 1px 4px;
+      font-weight: 600;
+    }
+    .gcal-ev-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .gcal-ev-time {
+      font-weight: 600;
+      color: #4B5563;
+      flex-shrink: 0;
+    }
+    .gcal-ev-title {
+      font-weight: 700;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .gcal-more {
+      font-size: 0.6rem;
+      font-weight: 700;
+      color: var(--accent);
+      padding-left: 3px;
+    }
 
     .week-strip {
       display: grid;
@@ -565,7 +641,7 @@
   </style>
 </head>
 <body>
-  <div class="shell">
+  <div id="appShell" class="shell">
     <main id="screenRoot" class="screen"></main>
 
     <!-- Barra inferior -->
@@ -675,7 +751,12 @@
   </div>
 
   <script>
-    const TOKEN_KEY = "asistente_access_token";
+    // Limpia cualquier token antiguo de localStorage (ahora se usan cookies HttpOnly seguras).
+    try {
+      localStorage.removeItem("asistente_access_token");
+      localStorage.removeItem("gastos_access_token");
+    } catch (_) {}
+
     const SYMBOLS = { PEN: "S/", USD: "$", EUR: "€" };
     const MONTH_NAMES = [
       "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -754,20 +835,23 @@
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
 
-    function getToken() { return localStorage.getItem(TOKEN_KEY) || ""; }
-    function setToken(v) { localStorage.setItem(TOKEN_KEY, v); }
-
     async function apiFetch(url, options = {}) {
-      const headers = { ...(options.headers || {}) };
-      const token = getToken();
-      if (token) headers["X-Access-Token"] = token;
-      const res = await fetch(url, { ...options, headers });
+      const headers = {
+        "X-Requested-With": "fetch",
+        ...(options.headers || {}),
+      };
+      const res = await fetch(url, {
+        ...options,
+        headers,
+        credentials: "same-origin",
+      });
       if (res.status === 401) {
-        showPinOverlay("PIN incorrecto o requerido.");
-        throw new Error("PIN incorrecto.");
+        showPinOverlay("");
+        throw new Error("Sesión no iniciada o PIN incorrecto.");
       }
       if (!res.ok) {
         let msg = "Error de servidor";
@@ -787,8 +871,14 @@
       document.getElementById("bottomNav").classList.add("hidden");
     }
 
-    function logoutPin() {
-      localStorage.removeItem(TOKEN_KEY);
+    async function logoutPin() {
+      try {
+        await fetch("/api/auth/logout", {
+          method: "POST",
+          headers: { "X-Requested-With": "fetch" },
+          credentials: "same-origin",
+        });
+      } catch (_) {}
       showPinOverlay("");
     }
 
@@ -838,6 +928,7 @@
         tab = "home";
       }
       state.tab = tab;
+      document.getElementById("appShell").classList.toggle("wide-cal", tab === "calendar");
       ["home", "calendar", "insights"].forEach((t) => {
         const btn = document.getElementById("nav-" + t);
         if (btn) btn.classList.toggle("active", t === tab);
@@ -851,8 +942,10 @@
         if (tab === "home") {
           state.summary = await apiFetch(`/api/summary?cuenta=${state.account}`);
         } else if (tab === "calendar") {
-          const monthStart = `${state.selectedCalMonth}-01`;
-          const data = await apiFetch(`/api/agenda?fecha_desde=${monthStart}&limite=60`);
+          const [cy, cm] = state.selectedCalMonth.split("-").map(Number);
+          const firstDt = new Date(cy, cm - 1, 1);
+          const gridStart = addDaysIso(`${state.selectedCalMonth}-01`, -firstDt.getDay());
+          const data = await apiFetch(`/api/agenda?fecha_desde=${gridStart}&limite=100`);
           state.agenda = data.eventos || [];
         } else if (tab === "insights") {
           state.insights = await apiFetch(`/api/insights?cuenta=${state.account}&mes=${state.selectedMonth}`);
@@ -974,20 +1067,37 @@
       `;
     }
 
-    function startOfMondayWeek(iso) {
+    function startOfSundayWeek(iso) {
       const [y, m, d] = iso.split("-").map(Number);
       const dt = new Date(y, m - 1, d);
-      const dayOfWeek = dt.getDay(); // 0=Dom, 1=Lun..6=Sáb
-      const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-      return addDaysIso(iso, diffToMonday);
+      return addDaysIso(iso, -dt.getDay());
+    }
+
+    function formatShortTime12(hhmm) {
+      if (!hhmm || !hhmm.includes(":")) return "";
+      const [hRaw, mRaw] = hhmm.split(":").map(Number);
+      const suffix = hRaw >= 12 ? "pm" : "am";
+      const h12 = hRaw % 12 === 0 ? 12 : hRaw % 12;
+      return mRaw === 0 ? `${h12}${suffix}` : `${h12}:${String(mRaw).padStart(2, "0")}${suffix}`;
+    }
+
+    function eventDotColor(ev) {
+      const cat = String(ev.categoria || "").toLowerCase();
+      const title = String(ev.titulo || "").toLowerCase();
+      if (cat.includes("examen") || title.includes("examen") || title.includes("final") || title.includes("parcial")) return "#EA580C";
+      if (cat.includes("estudio") || title.includes("expo") || title.includes("tarea")) return "#059669";
+      if (cat.includes("personal") || title.includes("salida")) return "#5B46F6";
+      return "#E11D48";
     }
 
     function renderCalendar() {
       const [calY, calM] = state.selectedCalMonth.split("-").map(Number);
+      const firstDayIso = `${state.selectedCalMonth}-01`;
       const firstDayDt = new Date(calY, calM - 1, 1);
       const daysInMonth = new Date(calY, calM, 0).getDate();
-      // Lunes=0 .. Domingo=6
-      const leadingBlanks = (firstDayDt.getDay() + 6) % 7;
+      const leadingBlanks = firstDayDt.getDay(); // Dom=0..Sáb=6 (estilo Google Calendar)
+      const totalCells = Math.ceil((leadingBlanks + daysInMonth) / 7) * 7;
+      const gridStartIso = addDaysIso(firstDayIso, -leadingBlanks);
       const today = todayIso();
 
       const eventsByDate = {};
@@ -997,31 +1107,49 @@
       }
 
       const monthCells = [];
-      for (let i = 0; i < leadingBlanks; i++) {
-        monthCells.push(`<div class="cal-cell empty"></div>`);
-      }
-      for (let d = 1; d <= daysInMonth; d++) {
-        const iso = `${calY}-${String(calM).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      for (let idx = 0; idx < totalCells; idx++) {
+        const iso = addDaysIso(gridStartIso, idx);
+        const [iy, im, iday] = iso.split("-").map(Number);
+        const isCurrentMonth = iso.slice(0, 7) === state.selectedCalMonth;
         const dayEvs = eventsByDate[iso] || [];
-        const dots = dayEvs.slice(0, 3).map(() => `<span class="cal-dot"></span>`).join("");
+        const dayLabel = iday === 1 ? `1 ${MONTH_NAMES[im - 1].slice(0, 3).toLowerCase()}` : String(iday);
         const cls = [
-          "cal-cell",
+          "gcal-cell",
+          isCurrentMonth ? "" : "other-month",
           iso === today ? "today" : "",
-          iso === state.selectedCalDate ? "active" : "",
+          iso === state.selectedCalDate ? "selected" : "",
         ].filter(Boolean).join(" ");
+
+        const maxVisible = 3;
+        const visibleEvs = dayEvs.slice(0, maxVisible).map((ev) => {
+          const shortT = formatShortTime12(ev.hora);
+          if (!shortT) {
+            return `<div class="gcal-ev-line all-day"><span class="gcal-ev-title">${escapeHtml(ev.titulo)}</span></div>`;
+          }
+          return `
+            <div class="gcal-ev-line">
+              <span class="gcal-ev-dot" style="background:${eventDotColor(ev)};"></span>
+              <span class="gcal-ev-time">${shortT}</span>
+              <span class="gcal-ev-title">${escapeHtml(ev.titulo)}</span>
+            </div>
+          `;
+        }).join("");
+        const moreBadge = dayEvs.length > maxVisible ? `<div class="gcal-more">+${dayEvs.length - maxVisible} más</div>` : "";
+
         monthCells.push(`
           <button class="${cls}" onclick="selectCalDay('${iso}')">
-            <span>${d}</span>
-            <span class="cal-dots">${dots}</span>
+            <div class="gcal-day-head"><span class="gcal-day-num">${dayLabel}</span></div>
+            ${visibleEvs}
+            ${moreBadge}
           </button>
         `);
       }
 
-      // Vista semanal correspondiente a la fecha seleccionada (Lun..Dom)
-      const weekMonday = startOfMondayWeek(state.selectedCalDate);
+      // Vista semanal debajo (Dom..Sáb de la semana seleccionada)
+      const weekStart = startOfSundayWeek(state.selectedCalDate);
       const weekDays = [];
       for (let i = 0; i < 7; i++) {
-        const iso = addDaysIso(weekMonday, i);
+        const iso = addDaysIso(weekStart, i);
         const [wy, wm, wd] = iso.split("-").map(Number);
         const dt = new Date(wy, wm - 1, wd);
         const evs = eventsByDate[iso] || [];
@@ -1029,7 +1157,7 @@
       }
       const weekEndIso = weekDays[6].iso;
       const weekRangeLabel = `${weekDays[0].num} ${MONTH_NAMES[weekDays[0].month - 1].slice(0, 3)} – ${weekDays[6].num} ${MONTH_NAMES[weekDays[6].month - 1].slice(0, 3)}`;
-      const weekEvents = state.agenda.filter((ev) => ev.fecha >= weekMonday && ev.fecha <= weekEndIso);
+      const weekEvents = state.agenda.filter((ev) => ev.fecha >= weekStart && ev.fecha <= weekEndIso);
 
       const [selY, selM, selD] = state.selectedCalDate.split("-").map(Number);
       const dayEvents = eventsByDate[state.selectedCalDate] || [];
@@ -1038,7 +1166,7 @@
         <div class="row-between">
           <div>
             <h2 class="section-title">📅 ${formatMonthLabel(state.selectedCalMonth)}</h2>
-            <div class="sub">Vista mensual y semanal</div>
+            <div class="sub">Vista mensual completa + detalle semanal</div>
           </div>
           <div class="row-center">
             <button class="month-nav" onclick="changeCalMonth(-1)">‹</button>
@@ -1047,12 +1175,12 @@
           </div>
         </div>
 
-        <!-- 1. VISTA MENSUAL COMPLETA -->
-        <section class="month-grid-card">
-          <div class="cal-weekdays">
-            <span>Lun</span><span>Mar</span><span>Mié</span><span>Jue</span><span>Vie</span><span>Sáb</span><span>Dom</span>
+        <!-- 1. VISTA MENSUAL ESTILO GOOGLE CALENDAR -->
+        <section class="gcal-card">
+          <div class="gcal-weekdays">
+            <span>Dom</span><span>Lun</span><span>Mar</span><span>Mié</span><span>Jue</span><span>Vie</span><span>Sáb</span>
           </div>
-          <div class="cal-month-grid">
+          <div class="gcal-grid">
             ${monthCells.join("")}
           </div>
         </section>
@@ -1060,7 +1188,7 @@
         <!-- 2. VISTA SEMANAL DEBAJO -->
         <div style="display:flex; flex-direction:column; gap:10px;">
           <div class="row-between">
-            <span style="font-size:0.82rem; font-weight:800;">Semana (${weekRangeLabel})</span>
+            <span style="font-size:0.84rem; font-weight:800;">Semana (${weekRangeLabel})</span>
             <span class="micro">${weekEvents.length} plan(es)</span>
           </div>
 
@@ -1074,13 +1202,12 @@
             `).join("")}
           </div>
 
-          <!-- Detalle horario del día seleccionado -->
           <div style="font-size:0.78rem; font-weight:700; color:var(--muted);">
             Día seleccionado: ${selD} de ${MONTH_NAMES[(selM || 1) - 1]}
           </div>
           ${dayEvents.length ? dayEvents.map((ev, idx) => `
             <div class="ev-row">
-              <div class="ev-time">${ev.hora || "Día"}</div>
+              <div class="ev-time">${formatShortTime12(ev.hora) || "Día"}</div>
               <div class="ev-card ${idx % 3 === 1 ? "alt" : idx % 3 === 2 ? "green" : ""}">
                 <div>
                   <div style="font-weight:800; font-size:0.88rem;">${escapeHtml(ev.titulo)}</div>
@@ -1095,14 +1222,13 @@
             </div>
           `}
 
-          <!-- Todos los planes de esta semana -->
           <div class="card" style="display:flex; flex-direction:column; gap:4px;">
-            <div style="font-size:0.82rem; font-weight:800; margin-bottom:4px;">Planes de esta semana</div>
+            <div style="font-size:0.82rem; font-weight:800; margin-bottom:4px;">Todos los planes de esta semana</div>
             ${weekEvents.length ? weekEvents.map((ev) => `
               <div class="tx-item">
                 <div onclick="selectCalDay('${ev.fecha}')" style="cursor:pointer; flex:1;">
                   <div class="tx-title">${escapeHtml(ev.titulo)}</div>
-                  <div class="tx-meta">${ev.fecha}${ev.hora ? " · " + ev.hora : " · Todo el día"} · ${escapeHtml(ev.categoria || "General")}</div>
+                  <div class="tx-meta">${ev.fecha}${ev.hora ? " · " + formatShortTime12(ev.hora) : " · Todo el día"} · ${escapeHtml(ev.categoria || "General")}</div>
                 </div>
                 <button class="del-btn" onclick="deleteEvent('${escapeHtml(ev.id)}')" title="Eliminar">🗑️</button>
               </div>
@@ -1593,26 +1719,46 @@
     }
 
     async function initApp() {
-      const status = await fetch("/api/status").then((r) => r.json());
-      if (status.pin_required && !getToken()) {
-        showPinOverlay("");
+      const status = await fetch("/api/status", { credentials: "same-origin" }).then((r) => r.json());
+      if (!status.auth_configured) {
+        showPinOverlay("El servidor aún no tiene APP_ACCESS_TOKEN configurado.");
         return;
       }
       try {
         await bootstrapSession();
-      } catch (_) {}
+      } catch (_) {
+        showPinOverlay("");
+      }
     }
 
     document.getElementById("pinForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const val = document.getElementById("pinInput").value.trim();
-      if (!val) return;
-      setToken(val);
+      const pinVal = document.getElementById("pinInput").value.trim();
       document.getElementById("pinInput").value = "";
+      document.getElementById("pinError").textContent = "";
+      if (!pinVal) return;
       try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "fetch",
+          },
+          credentials: "same-origin",
+          body: JSON.stringify({ pin: pinVal }),
+        });
+        if (!res.ok) {
+          let msg = "PIN incorrecto.";
+          try {
+            const j = await res.json();
+            msg = j.detail || msg;
+          } catch (_) {}
+          document.getElementById("pinError").textContent = msg;
+          return;
+        }
         await bootstrapSession();
-      } catch (err) {
-        document.getElementById("pinError").textContent = "PIN incorrecto.";
+      } catch (_) {
+        document.getElementById("pinError").textContent = "Error de conexión.";
       }
     });
 

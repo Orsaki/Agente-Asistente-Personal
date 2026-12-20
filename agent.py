@@ -50,8 +50,8 @@ class ExpenseAgent:
         self,
         llm: LLMClient,
         tools: dict[str, ToolSpec],
-        max_steps: int = 5,
-        max_history: int = 30,
+        max_steps: int = 4,
+        max_history: int = 20,
         verbose: bool = True,
         system_prompt: str | None = None,
     ) -> None:

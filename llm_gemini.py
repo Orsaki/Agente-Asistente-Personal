@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from datetime import date
 from typing import Any, Callable
 
@@ -16,7 +17,43 @@ import requests
 from tools import ToolSpec
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_DAILY_LIMIT = 150
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+
+
+class DailyQuotaExceededError(RuntimeError):
+    """Se lanza cuando se alcanza el tope diario de solicitudes al modelo."""
+
+
+class DailyQuotaTracker:
+    """Contador diario thread-safe para evitar consumo descontrolado de Gemini."""
+
+    def __init__(self, max_calls_per_day: int = DEFAULT_DAILY_LIMIT) -> None:
+        self.max_calls_per_day = max(1, int(max_calls_per_day))
+        self._lock = threading.Lock()
+        self._day = date.today().isoformat()
+        self._count = 0
+
+    def consume(self) -> int:
+        today = date.today().isoformat()
+        with self._lock:
+            if self._day != today:
+                self._day = today
+                self._count = 0
+            if self._count >= self.max_calls_per_day:
+                raise DailyQuotaExceededError(
+                    f"Se alcanzó el límite diario de {self.max_calls_per_day} consultas a la IA. "
+                    "Puedes seguir usando el botón '+' para guardar gastos, ingresos o planes sin IA."
+                )
+            self._count += 1
+            return self._count
+
+    def remaining(self) -> int:
+        today = date.today().isoformat()
+        with self._lock:
+            if self._day != today:
+                return self.max_calls_per_day
+            return max(0, self.max_calls_per_day - self._count)
 
 
 def _schema_type_from_hint(hint: str) -> str:
@@ -144,6 +181,7 @@ class GeminiLLMClient:
         model: str | None = None,
         timeout_seconds: int = 30,
         http_post: Callable[..., Any] | None = None,
+        quota_tracker: DailyQuotaTracker | None = None,
     ) -> None:
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
         if not self.api_key:
@@ -154,10 +192,13 @@ class GeminiLLMClient:
         self.timeout_seconds = timeout_seconds
         self._http_post = http_post or requests.post
         self._call_signatures: dict[int, str] = {}
+        daily_limit = int(os.getenv("GEMINI_DAILY_LIMIT", str(DEFAULT_DAILY_LIMIT)))
+        self.quota_tracker = quota_tracker or DailyQuotaTracker(daily_limit)
 
     def decide(
         self, messages: list[dict[str, Any]], tools: dict[str, ToolSpec]
     ) -> dict[str, Any]:
+        self.quota_tracker.consume()
         system_instruction, contents = _convert_messages_to_gemini(
             messages, call_signatures=self._call_signatures
         )

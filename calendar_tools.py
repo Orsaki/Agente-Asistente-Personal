@@ -29,7 +29,8 @@ AGENDA_HEADERS = [
 DEFAULT_AGENDA_PATH = Path(__file__).resolve().parent / "agenda.csv"
 DEFAULT_CREDENTIALS_PATH = Path(__file__).resolve().parent / "credentials.json"
 DEFAULT_TIMEZONE = "America/Lima"
-CALENDAR_SCOPES = ("https://www.googleapis.com/auth/calendar",)
+# Mínimo privilegio: solo leer/crear/editar eventos, sin administrar permisos del calendario.
+CALENDAR_SCOPES = ("https://www.googleapis.com/auth/calendar.events",)
 CALENDAR_API_BASE = "https://www.googleapis.com/calendar/v3/calendars"
 
 
