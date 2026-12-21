@@ -222,6 +222,57 @@ class TestGeminiAndServer(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(len(self.repo.read_all()), 1)
 
+    def test_gemini_503_retries_fallback_model_and_local_safety_net(self) -> None:
+        urls_called: list[str] = []
+
+        def flaky_post(url, headers=None, json=None, timeout=None):
+            urls_called.append(url)
+            # Intento 1 falla con 503; reintento 2 responde tool_call con thoughtSignature
+            if len(urls_called) == 1:
+                return _FakeHttpResponse({"error": "overloaded"}, status_code=503)
+            if len(urls_called) == 2:
+                return _FakeHttpResponse(
+                    {
+                        "candidates": [
+                            {
+                                "content": {
+                                    "parts": [
+                                        {
+                                            "functionCall": {
+                                                "name": "registrar_gasto",
+                                                "args": {
+                                                    "monto": 15.9,
+                                                    "descripcion": "Pollo",
+                                                    "categoria": "Alimentación",
+                                                    "moneda": "PEN",
+                                                },
+                                            },
+                                            "thoughtSignature": "sig_abc",
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                )
+            # Paso 2: todos los intentos (incluyendo modelo fallback) devuelven 503 -> activa red local
+            return _FakeHttpResponse({"error": "still overloaded"}, status_code=503)
+
+        llm = GeminiLLMClient(
+            api_key="test-key",
+            http_post=flaky_post,
+            retry_delay_seconds=0.0,
+        )
+        agent = ExpenseAgent(
+            llm=llm, tools=build_tool_registry(self.repo), verbose=False
+        )
+        reply = agent.handle_message("ayer compré pollo de 15.90")
+        self.assertIn("S/ 15.90", reply)
+        self.assertIn("Pollo", reply)
+        self.assertEqual(len(self.repo.read_all()), 1)
+        # Verificó que en el paso 2 también probó el modelo de respaldo gemini-flash-lite-latest
+        self.assertTrue(any("gemini-flash-lite-latest" in u for u in urls_called))
+
     def test_fastapi_chat_pin_and_telegram_whitelist(self) -> None:
         sent_tg: list[dict] = []
 

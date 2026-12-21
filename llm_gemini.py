@@ -1,7 +1,10 @@
 """Cliente LLM real usando Google Gemini (API REST con Function Calling).
 
-Implementa el mismo protocolo ``LLMClient`` que ``RuleBasedMockLLM``,
-por lo que funciona sin modificar el bucle de ``ExpenseAgent``.
+Incluye:
+- Reintentos automáticos ante errores transitorios de Google (``503``, ``429``, timeouts).
+- Modelo de respaldo gratuito (``gemini-flash-lite-latest``) si el modelo primario está saturado.
+- Red de seguridad local (``RuleBasedMockLLM``) para que la app nunca falle con error 500
+  incluso si los servidores de Gemini están temporalmente caídos.
 """
 
 from __future__ import annotations
@@ -9,16 +12,20 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from datetime import date
 from typing import Any, Callable
 
 import requests
 
+from llm_mock import RuleBasedMockLLM
 from tools import ToolSpec
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+FALLBACK_GEMINI_MODEL = "gemini-flash-lite-latest"
 DEFAULT_DAILY_LIMIT = 150
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+TRANSIENT_HTTP_CODES = {408, 429, 500, 502, 503, 504}
 
 
 class DailyQuotaExceededError(RuntimeError):
@@ -97,13 +104,10 @@ def _tool_spec_to_gemini_declaration(spec: ToolSpec) -> dict[str, Any]:
 
 def _convert_messages_to_gemini(
     messages: list[dict[str, Any]],
-    call_signatures: dict[int, str] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Convierte el historial del agente al formato ``contents`` de Gemini."""
     system_parts: list[str] = []
     contents: list[dict[str, Any]] = []
-    sig_map = call_signatures or {}
-    call_index = 0
 
     for msg in messages:
         role = msg.get("role", "")
@@ -126,9 +130,8 @@ def _convert_messages_to_gemini(
                 fc_part: dict[str, Any] = {
                     "functionCall": {"name": tool_name, "args": tool_args}
                 }
-                if call_index in sig_map:
-                    fc_part["thoughtSignature"] = sig_map[call_index]
-                call_index += 1
+                if msg.get("thought_signature"):
+                    fc_part["thoughtSignature"] = str(msg["thought_signature"])
                 contents.append({"role": "model", "parts": [fc_part]})
             else:
                 contents.append({"role": "model", "parts": [{"text": content}]})
@@ -173,15 +176,17 @@ def _convert_messages_to_gemini(
 
 
 class GeminiLLMClient:
-    """Cerebro real conectado a Gemini con soporte nativo de herramientas."""
+    """Cerebro real conectado a Gemini con reintentos, modelo de respaldo y fallback local."""
 
     def __init__(
         self,
         api_key: str | None = None,
         model: str | None = None,
-        timeout_seconds: int = 30,
+        timeout_seconds: int = 18,
         http_post: Callable[..., Any] | None = None,
         quota_tracker: DailyQuotaTracker | None = None,
+        retry_delay_seconds: float = 0.7,
+        enable_local_fallback: bool = True,
     ) -> None:
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
         if not self.api_key:
@@ -191,17 +196,62 @@ class GeminiLLMClient:
         self.model = model or os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
         self.timeout_seconds = timeout_seconds
         self._http_post = http_post or requests.post
-        self._call_signatures: dict[int, str] = {}
+        self.retry_delay_seconds = max(0.0, float(retry_delay_seconds))
+        self.enable_local_fallback = enable_local_fallback
+        self._local_fallback = RuleBasedMockLLM()
         daily_limit = int(os.getenv("GEMINI_DAILY_LIMIT", str(DEFAULT_DAILY_LIMIT)))
         self.quota_tracker = quota_tracker or DailyQuotaTracker(daily_limit)
+
+    def _attempt_models(self) -> list[str]:
+        candidates = [self.model, self.model]
+        if self.model != FALLBACK_GEMINI_MODEL:
+            candidates.append(FALLBACK_GEMINI_MODEL)
+        return candidates
+
+    def _post_with_retries(self, payload: dict[str, Any]) -> dict[str, Any] | None:
+        models_to_try = self._attempt_models()
+        last_exc: Exception | None = None
+
+        for idx, target_model in enumerate(models_to_try):
+            url = f"{GEMINI_API_BASE}/{target_model}:generateContent"
+            try:
+                response = self._http_post(
+                    url,
+                    headers={"x-goog-api-key": self.api_key},
+                    json=payload,
+                    timeout=self.timeout_seconds,
+                )
+                status = getattr(response, "status_code", 200)
+                if status in TRANSIENT_HTTP_CODES:
+                    if idx < len(models_to_try) - 1 and self.retry_delay_seconds > 0:
+                        time.sleep(self.retry_delay_seconds)
+                    continue
+                response.raise_for_status()
+                return response.json()
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                last_exc = exc
+                if idx < len(models_to_try) - 1 and self.retry_delay_seconds > 0:
+                    time.sleep(self.retry_delay_seconds)
+                continue
+            except requests.HTTPError as exc:
+                last_exc = exc
+                resp = getattr(exc, "response", None)
+                code = getattr(resp, "status_code", 500)
+                if code in TRANSIENT_HTTP_CODES and idx < len(models_to_try) - 1:
+                    if self.retry_delay_seconds > 0:
+                        time.sleep(self.retry_delay_seconds)
+                    continue
+                break
+
+        if not self.enable_local_fallback and last_exc is not None:
+            raise last_exc
+        return None
 
     def decide(
         self, messages: list[dict[str, Any]], tools: dict[str, ToolSpec]
     ) -> dict[str, Any]:
         self.quota_tracker.consume()
-        system_instruction, contents = _convert_messages_to_gemini(
-            messages, call_signatures=self._call_signatures
-        )
+        system_instruction, contents = _convert_messages_to_gemini(messages)
         declarations = [
             _tool_spec_to_gemini_declaration(spec) for spec in tools.values()
         ]
@@ -213,39 +263,28 @@ class GeminiLLMClient:
         if declarations:
             payload["tools"] = [{"functionDeclarations": declarations}]
 
-        url = f"{GEMINI_API_BASE}/{self.model}:generateContent"
-        response = self._http_post(
-            url,
-            headers={"x-goog-api-key": self.api_key},
-            json=payload,
-            timeout=self.timeout_seconds,
-        )
-        response.raise_for_status()
-        data = response.json()
+        data = self._post_with_retries(payload)
+        if data is None:
+            # Red de seguridad: si Gemini está saturado (503/429/timeout), resolvemos localmente
+            # (incluyendo redactar la respuesta si una herramienta ya se ejecutó en el paso previo).
+            return self._local_fallback.decide(messages, tools)
 
         candidates = data.get("candidates") or []
         if not candidates:
-            return {
-                "type": "final_answer",
-                "content": "No recibí respuesta del modelo. Intenta nuevamente.",
-            }
+            return self._local_fallback.decide(messages, tools)
 
         parts = candidates[0].get("content", {}).get("parts", [])
-        prior_calls = sum(
-            1
-            for m in messages
-            if m.get("role") == "assistant" and str(m.get("content", "")).startswith("CALL ")
-        )
         for part in parts:
             if "functionCall" in part:
                 call = part["functionCall"]
-                if "thoughtSignature" in part:
-                    self._call_signatures[prior_calls] = str(part["thoughtSignature"])
-                return {
+                decision: dict[str, Any] = {
                     "type": "tool_call",
                     "name": call["name"],
                     "arguments": call.get("args") or {},
                 }
+                if "thoughtSignature" in part:
+                    decision["thought_signature"] = str(part["thoughtSignature"])
+                return decision
 
         text_parts = [p["text"] for p in parts if "text" in p]
         answer = "\n".join(text_parts).strip() or "Listo."

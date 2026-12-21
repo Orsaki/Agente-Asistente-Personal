@@ -70,47 +70,56 @@ class ExpenseAgent:
             self.messages = [self.messages[0], *self.messages[-self.max_history :]]
 
     def handle_message(self, user_text: str) -> str:
-        """Procesa un mensaje entrante (como si llegara desde WhatsApp)."""
+        """Procesa un mensaje entrante ejecutando el ciclo Pensar -> Actuar -> Observar."""
+        snapshot_len = len(self.messages)
         self.messages.append({"role": "user", "content": user_text})
 
-        for step in range(1, self.max_steps + 1):
-            decision = self.llm.decide(self.messages, self.tools)
+        try:
+            for step in range(1, self.max_steps + 1):
+                decision = self.llm.decide(self.messages, self.tools)
 
-            if decision["type"] == "final_answer":
-                reply = decision["content"]
-                self.messages.append({"role": "assistant", "content": reply})
-                self._trim_history()
-                return reply
+                if decision["type"] == "final_answer":
+                    reply = decision["content"]
+                    self.messages.append({"role": "assistant", "content": reply})
+                    self._trim_history()
+                    return reply
 
-            if decision["type"] == "tool_call":
-                tool_name = decision["name"]
-                tool_args = decision.get("arguments", {})
-                if self.verbose:
-                    print(f"  [Agente paso {step}] -> tool_call: {tool_name}({tool_args})")
+                if decision["type"] == "tool_call":
+                    tool_name = decision["name"]
+                    tool_args = decision.get("arguments", {})
+                    if self.verbose:
+                        print(f"  [Agente paso {step}] -> tool_call: {tool_name}({tool_args})")
 
-                self.messages.append(
-                    {
+                    call_msg: dict[str, Any] = {
                         "role": "assistant",
                         "content": f"CALL {tool_name} {json.dumps(tool_args, ensure_ascii=False)}",
                     }
-                )
-                observation = self._execute_tool(tool_name, tool_args)
-                if self.verbose:
-                    print(f"  [Agente paso {step}] <- observacion: {observation}")
+                    if decision.get("thought_signature"):
+                        call_msg["thought_signature"] = str(decision["thought_signature"])
+                    self.messages.append(call_msg)
 
-                self.messages.append(
-                    {
-                        "role": "tool",
-                        "name": tool_name,
-                        "content": json.dumps(observation, ensure_ascii=False),
-                    }
-                )
-                continue
+                    observation = self._execute_tool(tool_name, tool_args)
+                    if self.verbose:
+                        print(f"  [Agente paso {step}] <- observacion: {observation}")
 
-            raise ValueError(f"Tipo de decisión desconocida: {decision}")
+                    self.messages.append(
+                        {
+                            "role": "tool",
+                            "name": tool_name,
+                            "content": json.dumps(observation, ensure_ascii=False),
+                        }
+                    )
+                    continue
+
+                raise ValueError(f"Tipo de decisión desconocida: {decision}")
+        except Exception:
+            # Evita dejar mensajes CALL/tool huérfanos en memoria si ocurre un fallo externo.
+            del self.messages[snapshot_len:]
+            raise
 
         fallback = "Alcanzé el límite de pasos sin poder completar tu solicitud."
         self.messages.append({"role": "assistant", "content": fallback})
+        self._trim_history()
         return fallback
 
     def _execute_tool(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:

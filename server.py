@@ -629,6 +629,11 @@ def create_app(
                     reply = agent.handle_message(payload.message)
                 except DailyQuotaExceededError as exc:
                     raise HTTPException(status_code=429, detail=str(exc)) from exc
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"El servicio externo tardó en responder. Intenta de nuevo en unos segundos ({type(exc).__name__}).",
+                    ) from exc
                 new_msgs = agent.messages[prev_len:]
                 calendar_touched = any(
                     m.get("role") == "tool"
