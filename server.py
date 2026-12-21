@@ -483,6 +483,10 @@ def create_app(
             "pin_required": True,
         }
 
+    @app.get("/ping")
+    def ping() -> dict[str, bool]:
+        return {"ok": True}
+
     @app.get("/api/status")
     def api_status() -> dict[str, Any]:
         return {
@@ -535,6 +539,62 @@ def create_app(
             "previews": previews,
         }
 
+    fast_parser = RuleBasedMockLLM()
+
+    def _try_fast_path(
+        agent: ExpenseAgent, text: str, acc: str
+    ) -> str | None:
+        """Atajo instantáneo (<0.5s) para gastos/ingresos/presupuestos simples e inequívocos.
+
+        Todo mensaje complejo, pregunta, plan de calendario o frase ambigua sigue
+        pasando por el cerebro completo (Gemini Function Calling).
+        """
+        clean = text.strip()
+        lower = clean.lower()
+        # Si hay pregunta, múltiples cláusulas o aclaración pendiente, usar el agente completo.
+        if (
+            not clean
+            or len(clean) > 90
+            or "?" in clean
+            or "¿" in clean
+            or " y " in lower
+            or fast_parser._get_pending_clarification_text(agent.messages) is not None
+        ):
+            return None
+
+        # Si hay cualquier señal de calendario (en personal), delegar a Gemini.
+        has_cal = "agendar_evento" in agent.tools
+        if has_cal and fast_parser._has_calendar_signal(lower):
+            return None
+
+        decision = fast_parser.decide(
+            [{"role": "user", "content": clean}], agent.tools
+        )
+        if decision.get("type") != "tool_call":
+            return None
+
+        tool_name = str(decision.get("name", ""))
+        if tool_name not in (
+            "registrar_gasto",
+            "registrar_ingreso",
+            "definir_presupuesto",
+        ):
+            return None
+
+        tool_args = decision.get("arguments") or {}
+        spec = agent.tools.get(tool_name)
+        if spec is None:
+            return None
+
+        obs = spec.handler(**tool_args)
+        reply = fast_parser._format_tool_observation(
+            {"name": tool_name, "content": json.dumps(obs, ensure_ascii=False)}
+        )
+        agent.messages.append({"role": "user", "content": clean})
+        agent.messages.append({"role": "assistant", "content": reply})
+        agent._trim_history()
+        return reply
+
     @app.post("/api/chat")
     def api_chat(
         payload: ChatRequest,
@@ -557,15 +617,31 @@ def create_app(
             )
 
         with lock:
-            try:
-                reply = agents[(role, acc)].handle_message(payload.message)
-            except DailyQuotaExceededError as exc:
-                raise HTTPException(status_code=429, detail=str(exc)) from exc
+            agent = agents[(role, acc)]
+            prev_len = len(agent.messages)
+            calendar_touched = False
+
+            fast_reply = _try_fast_path(agent, payload.message, acc)
+            if fast_reply is not None:
+                reply = fast_reply
+            else:
+                try:
+                    reply = agent.handle_message(payload.message)
+                except DailyQuotaExceededError as exc:
+                    raise HTTPException(status_code=429, detail=str(exc)) from exc
+                new_msgs = agent.messages[prev_len:]
+                calendar_touched = any(
+                    m.get("role") == "tool"
+                    and m.get("name")
+                    in ("agendar_evento", "eliminar_evento", "consultar_agenda")
+                    for m in new_msgs
+                )
+
             summary = active_repo.summarize(cuenta=acc)
             recent = active_repo.query_expenses(limite=10, cuenta=acc, tipo="todos")
             agenda = (
                 active_calendar.list_events(limite=20)
-                if role == "owner" and acc == "personal"
+                if calendar_touched and role == "owner" and acc == "personal"
                 else []
             )
         return {

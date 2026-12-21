@@ -1394,6 +1394,7 @@
 
     async function sendQuickText(text) {
       state.busy = true;
+      state.lastReply = "Procesando...";
       state.lastReplyError = false;
       state.lastReplyNeedsChoice = false;
       renderScreen();
@@ -1649,7 +1650,11 @@
           : `✅ Gasto ${formatMoney(monto)} (${res.record.descripcion}) guardado en ${state.account === "pareja" ? "Cuenta de Pareja" : "Personal (Daniel)"}.`;
         state.lastReplyError = false;
         closeAddModal();
-        await loadTabData(state.tab);
+        if (state.tab === "home") {
+          renderScreen();
+        } else {
+          await loadTabData(state.tab);
+        }
       } catch (err) {
         alert(err.message);
         btn.disabled = false;

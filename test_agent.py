@@ -123,6 +123,30 @@ class TestGoogleSheetsRepository(unittest.TestCase):
         repo = GoogleSheetsRepository(worksheet=ws)
         self.assertIsNone(repo.delete_last())
 
+    def test_sheets_cache_eliminates_redundant_reads(self) -> None:
+        class _CountingWorksheet(_FakeWorksheet):
+            def __init__(self) -> None:
+                super().__init__([CSV_HEADERS])
+                self.read_calls = 0
+
+            def get_all_values(self) -> list[list[str]]:
+                self.read_calls += 1
+                return super().get_all_values()
+
+        ws = _CountingWorksheet()
+        repo = GoogleSheetsRepository(worksheet=ws, cache_ttl_seconds=60.0)
+        reads_after_init = ws.read_calls  # 1 en _ensure_headers
+
+        repo.add_expense(monto=25, descripcion="Almuerzo", categoria="Alimentación")
+        repo.summarize(cuenta="personal")
+        repo.query_expenses(cuenta="personal")
+        repo.add_expense(monto=40, descripcion="Hostal", categoria="Alojamiento")
+        repo.summarize(cuenta="personal")
+
+        # Solo 1 lectura inicial para poblar caché; las escrituras y consultas posteriores no releen.
+        self.assertEqual(ws.read_calls, reads_after_init + 1)
+        self.assertEqual(len(repo.read_all()), 2)
+
 
 class _FakeHttpResponse:
     def __init__(self, payload: dict, status_code: int = 200) -> None:

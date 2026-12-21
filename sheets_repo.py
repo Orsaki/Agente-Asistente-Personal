@@ -11,6 +11,7 @@ from datetime import date
 import json
 import os
 from pathlib import Path
+import time
 from typing import Any
 
 from tools import (
@@ -54,10 +55,17 @@ class GoogleSheetsRepository:
         worksheet_name: str | None = None,
         credentials_file: str | Path | None = None,
         credentials_json: str | None = None,
+        cache_ttl_seconds: float = 60.0,
     ) -> None:
         self._worksheet = worksheet
         self._spreadsheet: Any | None = None
+        self._budget_ws: Any | None = None
         self._memory_budgets: dict[str, dict[str, Any]] = {}
+        self._rows_cache: list[dict[str, str]] | None = None
+        self._rows_cache_ts: float = 0.0
+        self._budgets_loaded: bool = False
+        self._budgets_cache_ts: float = 0.0
+        self.cache_ttl_seconds = max(0.0, float(cache_ttl_seconds))
         self.sheet_id = sheet_id or os.getenv("GOOGLE_SHEET_ID")
         self.sheet_name = sheet_name or os.getenv("GOOGLE_SHEET_NAME")
         self.worksheet_name = worksheet_name or os.getenv("GOOGLE_WORKSHEET_NAME")
@@ -65,6 +73,26 @@ class GoogleSheetsRepository:
         self.credentials_json = credentials_json or os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON")
         if self._worksheet is not None:
             self._ensure_headers()
+
+    def _is_rows_cache_fresh(self) -> bool:
+        return (
+            self._rows_cache is not None
+            and self.cache_ttl_seconds > 0
+            and (time.monotonic() - self._rows_cache_ts) < self.cache_ttl_seconds
+        )
+
+    def _is_budgets_cache_fresh(self) -> bool:
+        return (
+            self._budgets_loaded
+            and self.cache_ttl_seconds > 0
+            and (time.monotonic() - self._budgets_cache_ts) < self.cache_ttl_seconds
+        )
+
+    def invalidate_cache(self) -> None:
+        self._rows_cache = None
+        self._rows_cache_ts = 0.0
+        self._budgets_loaded = False
+        self._budgets_cache_ts = 0.0
 
     def _get_worksheet(self) -> Any:
         if self._worksheet is not None:
@@ -152,19 +180,25 @@ class GoogleSheetsRepository:
         raw = {h: str(padded[i]).strip() for i, h in enumerate(headers)}
         return normalize_row(raw)
 
-    def read_all(self) -> list[dict[str, str]]:
-        """Lee todos los movimientos almacenados en la hoja de Google Sheets."""
+    def read_all(self, force_refresh: bool = False) -> list[dict[str, str]]:
+        """Lee todos los movimientos almacenados en Google Sheets (con caché TTL)."""
+        if not force_refresh and self._is_rows_cache_fresh():
+            return [dict(r) for r in self._rows_cache or []]
+
         ws = self._get_worksheet()
         all_rows = ws.get_all_values()
         if len(all_rows) <= 1:
-            return []
+            items: list[dict[str, str]] = []
+        else:
+            headers = [h.strip().lower() for h in all_rows[0]] or CSV_HEADERS
+            items = []
+            for raw_row in all_rows[1:]:
+                if not any(str(cell).strip() for cell in raw_row):
+                    continue
+                items.append(self._row_to_dict(headers, raw_row))
 
-        headers = [h.strip().lower() for h in all_rows[0]] or CSV_HEADERS
-        items: list[dict[str, str]] = []
-        for raw_row in all_rows[1:]:
-            if not any(str(cell).strip() for cell in raw_row):
-                continue
-            items.append(self._row_to_dict(headers, raw_row))
+        self._rows_cache = [dict(r) for r in items]
+        self._rows_cache_ts = time.monotonic()
         return items
 
     def add_expense(
@@ -177,7 +211,7 @@ class GoogleSheetsRepository:
         tipo: str = "gasto",
         cuenta: str = "personal",
     ) -> dict[str, Any]:
-        """Registra un nuevo gasto o ingreso al final de la hoja."""
+        """Registra un nuevo gasto o ingreso al final de la hoja y actualiza caché."""
         ws = self._get_worksheet()
         rows = self.read_all()
         expense = build_expense_row(
@@ -192,6 +226,10 @@ class GoogleSheetsRepository:
         )
         ordered_values = [expense[h] for h in CSV_HEADERS]
         ws.append_row(ordered_values, value_input_option="USER_ENTERED")
+        if self._rows_cache is None:
+            self._rows_cache = [dict(r) for r in rows]
+        self._rows_cache.append(dict(expense))
+        self._rows_cache_ts = time.monotonic()
         return expense
 
     def query_expenses(
@@ -231,6 +269,8 @@ class GoogleSheetsRepository:
         )
 
     def _get_or_create_budget_ws(self) -> Any | None:
+        if self._budget_ws is not None:
+            return self._budget_ws
         if self._spreadsheet is None and self._worksheet is None:
             self._get_worksheet()
         if self._spreadsheet is None:
@@ -240,13 +280,13 @@ class GoogleSheetsRepository:
         except Exception:
             bws = self._spreadsheet.add_worksheet(title="Presupuesto", rows=10, cols=4)
             bws.append_row(BUDGET_HEADERS, value_input_option="RAW")
+            self._budget_ws = bws
             return bws
 
         rows = bws.get_all_values()
         if not rows:
             bws.append_row(BUDGET_HEADERS, value_input_option="RAW")
         elif [c.strip().lower() for c in rows[0][:3]] == ["monto", "moneda", "actualizado"]:
-            # Migra tabla antigua de 3 columnas a 4 columnas (añadiendo cuenta="personal")
             migrated = [BUDGET_HEADERS]
             for r in rows[1:]:
                 if any(str(c).strip() for c in r):
@@ -254,6 +294,7 @@ class GoogleSheetsRepository:
             bws.clear()
             for r in migrated:
                 bws.append_row(r, value_input_option="RAW")
+        self._budget_ws = bws
         return bws
 
     def set_budget(
@@ -271,6 +312,8 @@ class GoogleSheetsRepository:
         bws = self._get_or_create_budget_ws()
         if bws is None:
             self._memory_budgets[acc] = data
+            self._budgets_loaded = True
+            self._budgets_cache_ts = time.monotonic()
             return data
 
         rows = bws.get_all_values()
@@ -282,19 +325,24 @@ class GoogleSheetsRepository:
         values = [acc, f"{data['monto']:.2f}", data["moneda"], data["actualizado"]]
         bws.append_row(values, value_input_option="USER_ENTERED")
         self._memory_budgets[acc] = data
+        self._budgets_loaded = True
+        self._budgets_cache_ts = time.monotonic()
         return data
 
     def get_budget(self, cuenta: str = "personal") -> dict[str, Any] | None:
         acc = normalize_account(cuenta)
+        if self._is_budgets_cache_fresh():
+            cached = self._memory_budgets.get(acc)
+            return dict(cached) if cached else None
+
         bws = self._get_or_create_budget_ws()
         if bws is None:
-            return self._memory_budgets.get(acc)
+            cached = self._memory_budgets.get(acc)
+            return dict(cached) if cached else None
 
         rows = bws.get_all_values()
-        if len(rows) < 2:
-            return None
-
-        for raw in reversed(rows[1:]):
+        parsed_map: dict[str, dict[str, Any]] = {}
+        for raw in rows[1:]:
             if not any(str(c).strip() for c in raw):
                 continue
             if len(raw) >= 2 and str(raw[0]).strip().lower() in ("personal", "pareja"):
@@ -308,27 +356,31 @@ class GoogleSheetsRepository:
                 cur_raw = raw[1] if len(raw) > 1 else "PEN"
                 upd_raw = raw[2] if len(raw) > 2 else ""
 
-            if row_acc != acc:
-                continue
             try:
                 amount = float(str(amt_raw).replace(",", "."))
-                if amount <= 0:
-                    return None
-                return {
-                    "cuenta": acc,
-                    "monto": round(amount, 2),
-                    "moneda": str(cur_raw).strip().upper() or "PEN",
-                    "actualizado": str(upd_raw).strip(),
-                }
+                if amount > 0:
+                    parsed_map[row_acc] = {
+                        "cuenta": row_acc,
+                        "monto": round(amount, 2),
+                        "moneda": str(cur_raw).strip().upper() or "PEN",
+                        "actualizado": str(upd_raw).strip(),
+                    }
             except ValueError:
                 continue
-        return None
+
+        self._memory_budgets = parsed_map
+        self._budgets_loaded = True
+        self._budgets_cache_ts = time.monotonic()
+        found = parsed_map.get(acc)
+        return dict(found) if found else None
 
     def delete_last(self, cuenta: str | None = None) -> dict[str, str] | None:
         """Elimina y devuelve el último movimiento (opcionalmente filtrado por cuenta)."""
         ws = self._get_worksheet()
         all_rows = ws.get_all_values()
         if len(all_rows) <= 1:
+            self._rows_cache = []
+            self._rows_cache_ts = time.monotonic()
             return None
 
         headers = [h.strip().lower() for h in all_rows[0]] or CSV_HEADERS
@@ -340,6 +392,7 @@ class GoogleSheetsRepository:
             parsed = self._row_to_dict(headers, raw_row)
             if target_acc is None or parsed["cuenta"] == target_acc:
                 ws.delete_rows(row_idx)
+                self._rows_cache = None
                 return parsed
         return None
 
@@ -364,5 +417,6 @@ class GoogleSheetsRepository:
                 target_acc is None or parsed["cuenta"] == target_acc
             ):
                 ws.delete_rows(row_idx)
+                self._rows_cache = None
                 return parsed
         return None

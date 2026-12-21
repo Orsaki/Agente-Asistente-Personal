@@ -12,6 +12,7 @@ import json
 import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
+import time
 from typing import Any, Protocol
 from urllib.parse import quote
 
@@ -171,6 +172,7 @@ class GoogleCalendarRepository:
         credentials_file: str | Path | None = None,
         credentials_json: str | None = None,
         session: Any | None = None,
+        cache_ttl_seconds: float = 45.0,
     ) -> None:
         self.calendar_id = (
             calendar_id or os.getenv("GOOGLE_CALENDAR_ID", "").strip()
@@ -182,6 +184,8 @@ class GoogleCalendarRepository:
         )
         self._session = session
         self._last_created_id: str | None = None
+        self.cache_ttl_seconds = max(0.0, float(cache_ttl_seconds))
+        self._events_cache: dict[tuple[str, int], tuple[float, list[dict[str, Any]]]] = {}
 
     def _get_session(self) -> Any:
         if self._session is not None:
@@ -298,6 +302,7 @@ class GoogleCalendarRepository:
         created = self._map_api_item(resp.json())
         created["categoria"] = categoria.strip() or created["categoria"]
         self._last_created_id = created["id"]
+        self._events_cache.clear()
         return created
 
     def list_events(
@@ -306,9 +311,19 @@ class GoogleCalendarRepository:
         limite: int = 10,
     ) -> list[dict[str, Any]]:
         min_date = _normalize_date(fecha_desde or date.today().isoformat())
+        lim = max(1, int(limite))
+        cache_key = (min_date, lim)
+        cached = self._events_cache.get(cache_key)
+        if (
+            cached is not None
+            and self.cache_ttl_seconds > 0
+            and (time.monotonic() - cached[0]) < self.cache_ttl_seconds
+        ):
+            return [dict(e) for e in cached[1]]
+
         params = {
             "timeMin": f"{min_date}T00:00:00Z",
-            "maxResults": max(1, int(limite)),
+            "maxResults": lim,
             "singleEvents": "true",
             "orderBy": "startTime",
         }
@@ -316,7 +331,9 @@ class GoogleCalendarRepository:
         resp = session.get(self._events_url(), params=params, timeout=20)
         resp.raise_for_status()
         items = resp.json().get("items") or []
-        return [self._map_api_item(item) for item in items]
+        mapped = [self._map_api_item(item) for item in items]
+        self._events_cache[cache_key] = (time.monotonic(), [dict(e) for e in mapped])
+        return mapped
 
     def delete_event(self, event_id: str | None = None) -> dict[str, Any] | None:
         session = self._get_session()
@@ -340,6 +357,7 @@ class GoogleCalendarRepository:
         del_resp.raise_for_status()
         if self._last_created_id == target_id:
             self._last_created_id = None
+        self._events_cache.clear()
         return mapped
 
 
